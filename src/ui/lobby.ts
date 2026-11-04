@@ -259,28 +259,36 @@ export class Lobby {
     codeIn.maxLength = 4;
     codeIn.className = 'code-input';
     codeIn.addEventListener('input', () => (codeIn.value = codeIn.value.toUpperCase()));
-    const join = button('Join', () => {
+    const enter = (mode: 'join' | 'watch') => {
       const c = codeIn.value.trim().toUpperCase();
       if (!named()) return;
       if (!c) return codeIn.focus();
       store.set(NAME_KEY, name.value.trim());
-      this.renderMessage(`Joining ${c}…`);
-      this.connect().join(c, name.value.trim());
-    });
-    codeIn.addEventListener('keydown', (ev) => ev.key === 'Enter' && join.click());
-    const watch = button('Watch', () => {
-      const c = codeIn.value.trim().toUpperCase();
-      if (!named()) return;
-      if (!c) return codeIn.focus();
-      store.set(NAME_KEY, name.value.trim());
-      this.renderMessage(`Watching ${c}…`);
-      this.connect().watch(c, name.value.trim());
-    }, 'secondary');
+      this.renderMessage(`${mode === 'join' ? 'Joining' : 'Watching'} ${c}…`);
+      const net = this.connect();
+      if (mode === 'join') net.join(c, name.value.trim());
+      else net.watch(c, name.value.trim());
+    };
+    const join = button('Join', () => enter('join'));
+    const watch = button('Watch', () => enter('watch'), 'secondary');
     watch.title = 'Watch as a spectator, also once the game has started';
+
+    if (code) {
+      // Came with a game code (an invite link): name and Join are one step, and there is no new game to start.
+      name.addEventListener('keydown', (ev) => ev.key === 'Enter' && join.click());
+      const other = button('Start a new game instead', () => {
+        setRoomInUrl(null);
+        this.renderMenu('');
+      }, 'secondary small');
+      box.append(h('h1', 'Shape RTS'), h('h2', `Join game ${code}`), row(label('Name'), name), row(join, watch), row(other));
+      if (error) box.append(p(error, 'error'));
+      name.focus();
+      return;
+    }
+    codeIn.addEventListener('keydown', (ev) => ev.key === 'Enter' && join.click());
 
     box.append(h('h1', 'Shape RTS'), row(label('Name'), name), row(create), h('h2', 'Join a game'), row(codeIn, join, watch));
     if (error) box.append(p(error, 'error'));
-    if (code) codeIn.focus();
   }
 
   private renderMessage(text: string) {
