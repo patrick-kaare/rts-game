@@ -1,6 +1,6 @@
 import { DAMAGE_TABLE, type Weapon } from '../data/units';
 import { TILE, type Armor, type Entity, type World } from '../types';
-import { areAllies, buildingDef, distSqToEntity, isWall, removeEntity, tileOf, unitDef, weaponOf } from '../world';
+import { areAllies, buildingDef, distSqToEntity, isProtected, isWall, removeEntity, tileOf, unitDef, weaponOf } from '../world';
 import { aimAt, clearPath, followPath, isMoving, setPath } from './movement';
 import { isLowPower } from './production';
 
@@ -26,7 +26,7 @@ export function inRange(e: Entity, t: Entity, weapon: Weapon): boolean {
 /**
  * Find the best enemy within `radius` (armed ones first, then nearest).
  * Only enemies the team can see count, so units hidden in forest aren't picked.
- * Walls are never picked; they are only attacked on order.
+ * Walls are never picked; they are only attacked on order. With the 'safe' construction rule, structures under construction are skipped.
  * With `prefer`, ties in priority go to the target that weapon hurts most before distance.
  */
 export function acquireTarget(world: World, e: Entity, radius: number, prefer?: Weapon): Entity | null {
@@ -37,7 +37,7 @@ export function acquireTarget(world: World, e: Entity, radius: number, prefer?: 
   const r2 = radius * radius;
   const visible = world.visible[e.owner];
   for (const t of world.entities.values()) {
-    if (areAllies(world, t.owner, e.owner) || isWall(t)) continue;
+    if (areAllies(world, t.owner, e.owner) || isWall(t) || isProtected(world, t)) continue;
     const d2 = distSqToEntity(e.x, e.y, t);
     if (d2 > r2) continue;
     if (t.kind === 'unit' && !visible[tileOf(world, t.x, t.y)]) continue;
@@ -56,7 +56,7 @@ export function acquireTarget(world: World, e: Entity, radius: number, prefer?: 
 /** Keep the current target while it is valid and within leash; rescan every few ticks. */
 export function currentOrAcquire(world: World, e: Entity, leash: number): Entity | null {
   const t = e.targetId ? world.entities.get(e.targetId) : undefined;
-  const cur = t && !areAllies(world, t.owner, e.owner) && distSqToEntity(e.x, e.y, t) <= leash * leash ? t : null;
+  const cur = t && !isProtected(world, t) && !areAllies(world, t.owner, e.owner) && distSqToEntity(e.x, e.y, t) <= leash * leash ? t : null;
   const scan = (world.tick + e.id) % 4 === 0;
   // Keep fighting armed threats; periodically look for one if busy with something else.
   if (cur && (!scan || targetPriority(cur) === 0)) return cur;
@@ -99,7 +99,7 @@ export function updateDefense(world: World, e: Entity): void {
     return;
   }
   const cur = e.targetId ? world.entities.get(e.targetId) : undefined;
-  let t = cur && !areAllies(world, cur.owner, e.owner) && inRange(e, cur, weapon) ? cur : undefined;
+  let t = cur && !isProtected(world, cur) && !areAllies(world, cur.owner, e.owner) && inRange(e, cur, weapon) ? cur : undefined;
   // Rescan now and then, like units, in case a better target walked in.
   if (!t || (world.tick + e.id) % 4 === 0) {
     const found = acquireTarget(world, e, weapon.range, weapon);
@@ -115,6 +115,7 @@ export function updateDefense(world: World, e: Entity): void {
 }
 
 export function fire(world: World, e: Entity, t: Entity, weapon: Weapon): void {
+  if (isProtected(world, t)) return;
   const pct = DAMAGE_TABLE[weapon.kind][armorOf(t)];
   const dmg = Math.max(1, Math.floor((weapon.damage * pct) / 100));
   t.hp -= dmg;

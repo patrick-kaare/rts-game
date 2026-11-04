@@ -7,6 +7,7 @@ export interface GameRules {
   terrain: TerrainRule;
   power: PowerRule;
   ore: OreRule;
+  construction: ConstructionRule;
 }
 
 export type FogRule = 'full' | 'explored' | 'off';
@@ -20,12 +21,16 @@ export type PowerRule = 'full' | 'basic';
 /** Whether ore fields grow back over the match, and whether the contested fields have gems worth double. */
 export type OreRule = 'both' | 'regrow' | 'gems' | 'finite';
 
+/** Safe: a structure under construction can't be targeted or damaged. Vulnerable: it can, like any building. */
+export type ConstructionRule = 'safe' | 'vulnerable';
+
 export const CREDIT_OPTIONS = [1000, 3000, 5000, 10000];
 export const FOG_OPTIONS: FogRule[] = ['full', 'explored', 'off'];
 export const MAP_SIZE_OPTIONS: MapSizeRule[] = ['auto', 'small', 'medium', 'large', 'huge'];
 export const START_UNITS_OPTIONS: StartUnitsRule[] = ['none', 'squad', 'army'];
 export const TERRAIN_OPTIONS: TerrainRule[] = ['rich', 'classic'];
 export const POWER_OPTIONS: PowerRule[] = ['full', 'basic'];
+export const CONSTRUCTION_OPTIONS: ConstructionRule[] = ['safe', 'vulnerable'];
 export const ORE_OPTIONS: OreRule[] = ['both', 'regrow', 'gems', 'finite'];
 export const oreRegrows = (r: GameRules): boolean => r.ore === 'both' || r.ore === 'regrow';
 export const hasGems = (r: GameRules): boolean => r.ore === 'both' || r.ore === 'gems';
@@ -44,7 +49,7 @@ export const DIFFICULTY: Record<Difficulty, { build: number; income: number }> =
   hard: { build: 150, income: 140 },
 };
 
-export const DEFAULT_RULES: GameRules = { credits: 3000, fog: 'full', mapSize: 'auto', startUnits: 'squad', terrain: 'rich', power: 'full', ore: 'both' };
+export const DEFAULT_RULES: GameRules = { credits: 3000, fog: 'full', mapSize: 'auto', startUnits: 'squad', terrain: 'rich', power: 'full', ore: 'both', construction: 'safe' };
 
 /** Strict shape check for rules from the network or storage. */
 export function isValidRules(r: unknown): r is GameRules {
@@ -57,11 +62,12 @@ export function isValidRules(r: unknown): r is GameRules {
     START_UNITS_OPTIONS.includes(rules.startUnits as StartUnitsRule) &&
     TERRAIN_OPTIONS.includes(rules.terrain as TerrainRule) &&
     POWER_OPTIONS.includes(rules.power as PowerRule) &&
-    ORE_OPTIONS.includes(rules.ore as OreRule)
+    ORE_OPTIONS.includes(rules.ore as OreRule) &&
+    CONSTRUCTION_OPTIONS.includes(rules.construction as ConstructionRule)
   );
 }
 
 /** Copy only the known fields, so extra junk never reaches the match. */
 export function cleanRules(r: GameRules): GameRules {
-  return { credits: r.credits, fog: r.fog, mapSize: r.mapSize, startUnits: r.startUnits, terrain: r.terrain, power: r.power, ore: r.ore };
+  return { credits: r.credits, fog: r.fog, mapSize: r.mapSize, startUnits: r.startUnits, terrain: r.terrain, power: r.power, ore: r.ore, construction: r.construction };
 }

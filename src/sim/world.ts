@@ -246,6 +246,15 @@ export function isWall(e: Entity): boolean {
   return e.kind === 'building' && buildingDef(e).category === 'wall';
 }
 
+/** A structure still going up. With the 'safe' construction rule it can't be targeted or damaged until it is finished. */
+export function isScaffold(e: Entity): boolean {
+  return e.kind === 'building' && e.build >= 0;
+}
+
+export function isProtected(world: World, e: Entity): boolean {
+  return world.rules.construction === 'safe' && isScaffold(e);
+}
+
 export function isAlive(world: World, id: number): Entity | undefined {
   return id ? world.entities.get(id) : undefined;
 }
