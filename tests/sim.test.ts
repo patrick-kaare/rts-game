@@ -213,7 +213,7 @@ describe('production', () => {
     const rax = addBuilding(w, 0, 'barracks', 5, 9);
     applyCommand(w, 0, { t: 'rally', ids: [rax.id], x: 40, y: 20 });
     expect([rax.rallyX, rax.rallyY]).toEqual([40, 20]);
-    applyCommand(w, 0, { t: 'build', item: 'rifleman' });
+    applyCommand(w, 0, { t: 'build', item: 'rifleman', from: rax.id });
     let rifle: Entity | undefined;
     for (let i = 0; i < 3000 && !rifle; i++) {
       stepWorld(w);
@@ -243,18 +243,17 @@ describe('jeep', () => {
     w.players[0].credits = 10000;
     addBuilding(w, 0, 'cy', 5, 5);
     addBuilding(w, 0, 'power', 9, 5);
-    applyCommand(w, 0, { t: 'build', item: 'jeep' });
-    expect(w.players[0].queues.vehicle.items).toEqual([]);
-    addBuilding(w, 0, 'factory', 5, 9);
-    applyCommand(w, 0, { t: 'build', item: 'jeep' });
-    expect(w.players[0].queues.vehicle.items).toEqual(['jeep']);
+    const fac = addBuilding(w, 0, 'factory', 5, 9);
+    applyCommand(w, 0, { t: 'build', item: 'jeep', from: fac.id });
+    expect(fac.queue!.items).toEqual(['jeep']);
     let jeep: Entity | undefined;
     for (let i = 0; i < 3000 && !jeep; i++) {
       stepWorld(w);
       jeep = [...w.entities.values()].find((e) => e.owner === 0 && e.type === 'jeep');
     }
     expect(jeep).toBeDefined();
-    expect(isValidCommand({ t: 'build', item: 'jeep' })).toBe(true);
+    expect(isValidCommand({ t: 'build', item: 'jeep', from: 3 })).toBe(true);
+    expect(isValidCommand({ t: 'build', item: 'jeep' })).toBe(false);
   });
 
   it('outruns a tank', () => {
@@ -403,9 +402,10 @@ describe('low power', () => {
   it('slows production by the efficiency', () => {
     for (const [power, step] of [['full', 150], ['basic', 100]] as const) {
       const w = lowBase(power);
-      applyCommand(w, 0, { t: 'build', item: 'rifleman' });
+      const rax = [...w.entities.values()].find((e) => e.type === 'barracks')!;
+      applyCommand(w, 0, { t: 'build', item: 'rifleman', from: rax.id });
       stepWorld(w);
-      expect(w.players[0].queues.infantry.progress).toBe(step);
+      expect(rax.queue!.progress).toBe(step);
     }
   });
 
@@ -623,8 +623,8 @@ describe('difficulty', () => {
     w.players[0].credits = 10000;
     addBuilding(w, 0, 'cy', 5, 5);
     addBuilding(w, 0, 'power', 9, 5);
-    addBuilding(w, 0, 'barracks', 5, 9);
-    applyCommand(w, 0, { t: 'build', item: 'rifleman' });
+    const rax = addBuilding(w, 0, 'barracks', 5, 9);
+    applyCommand(w, 0, { t: 'build', item: 'rifleman', from: rax.id });
     for (let i = 1; i < 3000; i++) {
       stepWorld(w);
       if ([...w.entities.values()].some((e) => e.owner === 0 && e.type === 'rifleman')) {
@@ -1173,5 +1173,54 @@ describe('scaffolds', () => {
 
   it('is part of the state hash', () => {
     expect(stateHash(createWorld(5, 2, { ...DEFAULT_RULES, construction: 'vulnerable' }))).not.toBe(stateHash(createWorld(5, 2, DEFAULT_RULES)));
+  });
+});
+
+describe('per-building queues', () => {
+  function twoBarracks() {
+    const w = flatWorld();
+    w.players[0].credits = 10000;
+    addBuilding(w, 0, 'cy', 5, 5);
+    addBuilding(w, 0, 'power', 9, 5);
+    const a = addBuilding(w, 0, 'barracks', 5, 9);
+    const b = addBuilding(w, 0, 'barracks', 20, 9);
+    return { w, a, b };
+  }
+
+  it('queues in the chosen building and the unit comes out of it', () => {
+    const { w, a, b } = twoBarracks();
+    applyCommand(w, 0, { t: 'build', item: 'rifleman', from: b.id });
+    expect(a.queue!.items).toEqual([]);
+    expect(b.queue!.items).toEqual(['rifleman']);
+    let rifle: Entity | undefined;
+    for (let i = 0; i < 3000 && !rifle; i++) {
+      stepWorld(w);
+      rifle = [...w.entities.values()].find((e) => e.owner === 0 && e.type === 'rifleman');
+    }
+    expect(rifle).toBeDefined();
+    // Spawned below the second barracks (x 20..21), not the first (x 5..6).
+    expect(Math.floor(rifle!.x / TILE)).toBeGreaterThanOrEqual(19);
+  });
+
+  it('each building trains in parallel from its own queue', () => {
+    const { w, a, b } = twoBarracks();
+    applyCommand(w, 0, { t: 'build', item: 'rifleman', from: a.id });
+    applyCommand(w, 0, { t: 'build', item: 'rifleman', from: b.id });
+    stepWorld(w);
+    expect(a.queue!.progress).toBeGreaterThan(0);
+    expect(b.queue!.progress).toBe(a.queue!.progress);
+  });
+
+  it('rejects the wrong building, other players, and refunds a destroyed one', () => {
+    const { w, a, b } = twoBarracks();
+    applyCommand(w, 1, { t: 'build', item: 'rifleman', from: a.id });
+    applyCommand(w, 0, { t: 'build', item: 'tank', from: a.id });
+    expect(a.queue!.items).toEqual([]);
+    applyCommand(w, 0, { t: 'build', item: 'rifleman', from: b.id });
+    for (let i = 0; i < 20; i++) stepWorld(w);
+    const credits = w.players[0].credits;
+    expect(b.queue!.spent).toBeGreaterThan(0);
+    removeEntity(w, b);
+    expect(w.players[0].credits).toBeGreaterThan(credits);
   });
 });

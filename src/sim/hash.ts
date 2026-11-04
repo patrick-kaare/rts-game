@@ -24,11 +24,6 @@ export function stateHash(world: World): number {
     mix(p.credits);
     mix(p.team);
     mix(DIFFICULTY_OPTIONS.indexOf(p.difficulty));
-    for (const q of Object.values(p.queues)) {
-      mix(q.items.length);
-      mix(q.progress);
-      mix(q.spent);
-    }
   }
   for (const e of world.entities.values()) {
     mix(e.id);
@@ -44,6 +39,11 @@ export function stateHash(world: World): number {
     mix(e.rallyX);
     mix(e.rallyY);
     mix(e.build);
+    if (e.queue) {
+      mix(e.queue.items.length);
+      mix(e.queue.progress);
+      mix(e.queue.spent);
+    }
   }
   for (let i = 0; i < world.ore.length; i++) if (world.ore[i]) mix(i * 65536 + world.ore[i] + (world.gems[i] ? 1 << 30 : 0));
   return h >>> 0;

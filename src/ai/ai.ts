@@ -50,6 +50,8 @@ export class AIController {
   private wave: { ids: Set<number>; launched: number; regroupUntil: number } | null = null;
   private nextWaveTick = 1200;
   private order: BuildingType[] | null = null;
+  /** Credits being saved for the next structure; units are only trained from what is above this. */
+  private reserve = 0;
 
   constructor(
     readonly player: number,
@@ -89,6 +91,8 @@ export class AIController {
         }
       }
     }
+    // Several producers train in parallel: without saving up, units would eat every credit the next structure needs.
+    this.reserve = next && canBuild(world, this.player, next) ? itemCost(next) : 0;
     if (!next || !canBuild(world, this.player, next) || me.credits < itemCost(next)) return;
     const spot = this.findSpot(world, next);
     if (spot) this.send({ t: 'place', item: next, x: spot.x, y: spot.y });
@@ -111,19 +115,34 @@ export class AIController {
       if (e.type === 'harvester') harvesters++;
       else if (e.type === 'jeep') jeeps++;
     }
+    const spare = me.credits - this.reserve;
     const refineries = countBuildings(world, this.player, 'refinery');
     const wantHarv = Math.min(refineries * 2, 4);
 
-    const vq = me.queues.vehicle;
-    if (vq.items.length === 0 && canBuild(world, this.player, 'harvester')) {
-      if (harvesters < wantHarv) this.send({ t: 'build', item: 'harvester' });
-      else if (jeeps === 0 && me.credits > 400) this.send({ t: 'build', item: 'jeep' });
-      else if (me.credits > 700) this.send({ t: 'build', item: 'tank' });
+    // Queued harvesters count too, or several factories would each add one.
+    for (const e of world.entities.values()) {
+      if (e.owner === this.player && e.queue) harvesters += e.queue.items.filter((i) => i === 'harvester').length;
     }
-    const iq = me.queues.infantry;
-    if (iq.items.length < 2 && canBuild(world, this.player, 'rifleman') && me.credits > 250) {
-      this.send({ t: 'build', item: 'rifleman' });
+    const factory = this.idlest(world, 'factory');
+    if (factory && factory.queue!.items.length === 0 && canBuild(world, this.player, 'harvester')) {
+      if (harvesters < wantHarv) this.send({ t: 'build', item: 'harvester', from: factory.id });
+      else if (jeeps === 0 && spare > 400) this.send({ t: 'build', item: 'jeep', from: factory.id });
+      else if (spare > 700) this.send({ t: 'build', item: 'tank', from: factory.id });
     }
+    const barracks = this.idlest(world, 'barracks');
+    if (barracks && barracks.queue!.items.length < 2 && canBuild(world, this.player, 'rifleman') && spare > 250) {
+      this.send({ t: 'build', item: 'rifleman', from: barracks.id });
+    }
+  }
+
+  /** The finished building of this type with the shortest queue (oldest first on ties). */
+  private idlest(world: World, type: BuildingType): Entity | null {
+    let best: Entity | null = null;
+    for (const e of world.entities.values()) {
+      if (e.owner !== this.player || e.type !== type || e.build >= 0 || !e.queue) continue;
+      if (!best || e.queue.items.length < best.queue!.items.length) best = e;
+    }
+    return best;
   }
 
   private manageArmy(world: World) {

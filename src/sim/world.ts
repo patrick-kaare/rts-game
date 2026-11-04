@@ -9,6 +9,7 @@ import {
   type BuildingType,
   type Entity,
   type Player,
+  type Queue,
   type UnitType,
   type World,
 } from './types';
@@ -76,10 +77,6 @@ export function createWorld(
       credits: rules.credits,
       powerProduced: 0,
       powerUsed: 0,
-      queues: {
-        infantry: emptyQueue(),
-        vehicle: emptyQueue(),
-      },
       defeated: false,
       team: teams[p] ? teams[p] : SOLO_TEAM + p,
       difficulty: difficulties[p] ?? 'normal',
@@ -119,7 +116,7 @@ function oreBed(map: GeneratedMap): Uint8Array {
   return bed;
 }
 
-function emptyQueue() {
+function emptyQueue(): Queue {
   return { items: [], progress: 0, spent: 0 };
 }
 
@@ -157,6 +154,7 @@ function baseEntity(world: World, owner: number): Entity {
     rallyX: -1,
     rallyY: -1,
     build: -1,
+    queue: null,
   };
 }
 
@@ -184,6 +182,7 @@ export function addBuilding(world: World, owner: number, type: BuildingType, tx:
   e.x = e.px = tx * TILE + (def.w * TILE) / 2;
   e.y = e.py = ty * TILE + (def.h * TILE) / 2;
   e.hp = e.maxHp = def.hp;
+  if (type === 'barracks' || type === 'factory') e.queue = emptyQueue();
   if (constructing) {
     e.build = 0;
     e.hp = Math.max(1, Math.floor(def.hp / 10));
@@ -204,6 +203,8 @@ export function addBuilding(world: World, owner: number, type: BuildingType, tx:
 
 export function removeEntity(world: World, e: Entity): void {
   world.entities.delete(e.id);
+  // What was already paid for the unit in production comes back.
+  if (e.queue) world.players[e.owner].credits += e.queue.spent;
   if (e.kind === 'building') {
     for (let y = e.ty; y < e.ty + e.h; y++) {
       for (let x = e.tx; x < e.tx + e.w; x++) {

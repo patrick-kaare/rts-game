@@ -3,7 +3,7 @@ import { TEAM } from '../render/palette';
 import { MAX_WALL_LINE } from '../sim/data/buildings';
 import { BUILD_MENU, PRODUCER, isBuildingType, itemBuildTicks, itemCost, itemName, itemPrereq, itemProgressTotal, queueKindOf } from '../sim/data/items';
 import { canBuild, isLowPower, powerEfficiency } from '../sim/systems/production';
-import type { ItemType, QueueKind, World } from '../sim/types';
+import type { Entity, ItemType, QueueKind, World } from '../sim/types';
 import { buildingDef, hasBuilding, ownsBuilding, unitDef } from '../sim/world';
 import { Minimap } from './minimap';
 
@@ -169,7 +169,11 @@ export class Sidebar {
       if (this.game.spectator) return;
       if (isBuildingType(item)) {
         if (this.game.state.placing === item) this.game.state.placing = null;
-      } else this.game.send({ t: 'cancel', item });
+      } else {
+        // Cancel from the selected building that has the most of it waiting.
+        const from = this.selectedProducers(item).sort((a, b) => count(b, item) - count(a, item))[0];
+        if (from && count(from, item) > 0) this.game.send({ t: 'cancel', item, from: from.id });
+      }
     });
     this.buttons.push({ item, el, icon, progress, badge, status });
     return el;
@@ -183,7 +187,22 @@ export class Sidebar {
       game.state.placing = game.state.placing === item ? null : item;
       return;
     }
-    game.send({ t: 'build', item });
+    // Units go into the queue of the selected building that has the least to do.
+    const from = this.selectedProducers(item).sort((a, b) => a.queue!.items.length - b.queue!.items.length || a.id - b.id)[0];
+    if (from) game.send({ t: 'build', item, from: from.id });
+  }
+
+  /** The viewed player's finished, selected buildings that train this unit. */
+  private selectedProducers(item: ItemType): Entity[] {
+    const kind = queueKindOf(item);
+    const world = this.game.world;
+    const out: Entity[] = [];
+    if (!kind) return out;
+    for (const id of this.game.state.selection) {
+      const e = world.entities.get(id);
+      if (e && e.owner === this.game.state.view && e.kind === 'building' && e.build < 0 && e.type === PRODUCER[kind] && e.queue) out.push(e);
+    }
+    return out;
   }
 
   /** Something of the viewed player's was hit at this tile: ping the minimap. */
@@ -228,16 +247,20 @@ export class Sidebar {
       b.el.classList.toggle('placing', this.game.state.placing === b.item);
       let status = '';
       if (kind) {
-        const q = p.queues[kind];
-        const count = q.items.filter((i) => i === b.item).length;
-        const active = q.items[0] === b.item;
-        b.el.disabled = !available;
-        const frac = active ? q.progress / itemProgressTotal(b.item) : 0;
-        b.progress.style.height = `${(1 - frac) * 100}%`;
-        b.progress.style.display = active ? 'block' : 'none';
-        b.badge.textContent = count > 1 ? String(count) : '';
+        // Over the selected producers: the total waiting, and how far the furthest one has got.
+        const producers = this.selectedProducers(b.item);
+        let waiting = 0;
+        let frac = -1;
+        for (const e of producers) {
+          waiting += count(e, b.item);
+          if (e.queue!.items[0] === b.item) frac = Math.max(frac, e.queue!.progress / itemProgressTotal(b.item));
+        }
+        b.el.disabled = !available || producers.length === 0;
+        b.progress.style.height = `${(1 - Math.max(0, frac)) * 100}%`;
+        b.progress.style.display = frac >= 0 ? 'block' : 'none';
+        b.badge.textContent = waiting > 1 ? String(waiting) : '';
         if (!available) status = `Needs ${missing(world, me, b.item)}`;
-        else if (active && q.progress === 0 && p.credits === 0) status = 'No funds';
+        else if (frac === 0 && p.credits === 0) status = 'No funds';
       } else {
         const g = going.get(b.item);
         const affordable = p.credits >= itemCost(b.item);
@@ -323,6 +346,10 @@ export class Sidebar {
     }
     this.info.textContent = [...counts].map(([n, c]) => `${c}× ${n}`).join(', ');
   }
+}
+
+function count(e: Entity, item: ItemType): number {
+  return e.queue ? e.queue.items.filter((i) => i === item).length : 0;
 }
 
 function escapeHtml(s: string): string {

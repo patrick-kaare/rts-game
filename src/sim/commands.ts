@@ -6,7 +6,7 @@ import { canPlace, wallLine } from './systems/construction';
 import { startHarvesting } from './systems/economy';
 import { clearPath, setPath } from './systems/movement';
 import { MAX_UNIT_QUEUE, canBuild } from './systems/production';
-import { TILE, type BuildingType, type Command, type Entity, type World } from './types';
+import { TILE, type BuildingType, type Command, type Entity, type QueueKind, type World } from './types';
 import { addBuilding, areAllies, inBounds, isProtected, removeEntity, unitDef } from './world';
 
 /** The only way player input changes the simulation. Invalid commands are ignored. */
@@ -81,16 +81,15 @@ export function applyCommand(world: World, playerId: number, cmd: Command): void
     }
     case 'build': {
       const kind = queueKindOf(cmd.item);
-      if (!kind || !canBuild(world, playerId, cmd.item)) return;
-      const q = p.queues[kind];
-      if (q.items.length >= MAX_UNIT_QUEUE) return;
+      const q = kind ? ownProducer(world, playerId, cmd.from, kind)?.queue : null;
+      if (!q || !canBuild(world, playerId, cmd.item) || q.items.length >= MAX_UNIT_QUEUE) return;
       q.items.push(cmd.item);
       return;
     }
     case 'cancel': {
       const kind = queueKindOf(cmd.item);
-      if (!kind) return;
-      const q = p.queues[kind];
+      const q = kind ? ownProducer(world, playerId, cmd.from, kind)?.queue : null;
+      if (!q) return;
       const idx = q.items.lastIndexOf(cmd.item);
       if (idx < 0) return;
       q.items.splice(idx, 1);
@@ -130,6 +129,12 @@ export function applyCommand(world: World, playerId: number, cmd: Command): void
       return;
     }
   }
+}
+
+/** The finished producer building `id` of this player, if it makes `kind` of units. */
+function ownProducer(world: World, owner: number, id: number, kind: QueueKind): Entity | null {
+  const b = world.entities.get(id);
+  return b && b.owner === owner && b.kind === 'building' && b.build < 0 && b.type === PRODUCER[kind] && b.queue ? b : null;
 }
 
 function ownUnits(world: World, owner: number, ids: number[]): Entity[] {

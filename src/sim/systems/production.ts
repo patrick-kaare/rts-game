@@ -2,12 +2,11 @@ import { BUILDINGS } from '../data/buildings';
 import { PRODUCER, isBuildingType, itemCost, itemPrereq, itemProgressTotal, queueKindOf } from '../data/items';
 import { DIFFICULTY } from '../rules';
 import { bfsFind } from '../pathfinding';
-import { TILE, type Entity, type ItemType, type Player, type QueueKind, type UnitType, type World } from '../types';
+import { TILE, type Entity, type ItemType, type Player, type UnitType, type World } from '../types';
 import { addUnit, hasBuilding, ownsBuilding } from '../world';
 import { startHarvesting } from './economy';
 import { setPath } from './movement';
 
-const QUEUE_KINDS: QueueKind[] = ['infantry', 'vehicle'];
 export const MAX_UNIT_QUEUE = 10;
 
 export function updatePower(world: World): void {
@@ -63,40 +62,31 @@ export function buildStep(world: World, p: Player): number {
 }
 
 export function updateProduction(world: World): void {
-  for (const p of world.players) {
+  const steps = world.players.map((p) => buildStep(world, p));
+  // Every finished barracks and factory works through its own queue, in parallel.
+  for (const producer of world.entities.values()) {
+    const q = producer.queue;
+    if (!q || q.items.length === 0 || producer.build >= 0) continue;
+    const p = world.players[producer.owner];
     if (p.defeated) continue;
-    const step = buildStep(world, p);
-    for (const kind of QUEUE_KINDS) {
-      const q = p.queues[kind];
-      if (q.items.length === 0) continue;
-      const producer = findProducer(world, p.id, kind);
-      if (!producer) continue;
-      const item = q.items[0];
-      const total = itemProgressTotal(item);
-      if (q.progress < total) {
-        const next = Math.min(total, q.progress + step);
-        const targetSpent = Math.floor((itemCost(item) * next) / total);
-        const need = targetSpent - q.spent;
-        if (need > p.credits) continue; // Stalled on funds.
-        p.credits -= need;
-        q.spent = targetSpent;
-        q.progress = next;
-      }
-      if (q.progress < total) continue;
-      if (spawnUnit(world, p.id, item as UnitType, producer)) {
-        q.items.shift();
-        q.progress = 0;
-        q.spent = 0;
-      }
+    const item = q.items[0];
+    const total = itemProgressTotal(item);
+    if (q.progress < total) {
+      const next = Math.min(total, q.progress + steps[p.id]);
+      const targetSpent = Math.floor((itemCost(item) * next) / total);
+      const need = targetSpent - q.spent;
+      if (need > p.credits) continue; // Stalled on funds.
+      p.credits -= need;
+      q.spent = targetSpent;
+      q.progress = next;
+    }
+    if (q.progress < total) continue;
+    if (spawnUnit(world, p.id, item as UnitType, producer)) {
+      q.items.shift();
+      q.progress = 0;
+      q.spent = 0;
     }
   }
-}
-
-/** The oldest (lowest id) producer building of the right type. */
-export function findProducer(world: World, owner: number, kind: QueueKind): Entity | undefined {
-  const type = PRODUCER[kind];
-  for (const e of world.entities.values()) if (e.owner === owner && e.type === type && e.build < 0) return e;
-  return undefined;
 }
 
 /** Spawn a unit at the nearest free tile below the producer, sending it to the rally point if set. */

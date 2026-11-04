@@ -154,7 +154,7 @@ export function isValidCommand(c: unknown): c is Command {
       return isIds(cmd.ids);
     case 'build':
     case 'cancel':
-      return typeof cmd.item === 'string' && Object.hasOwn(UNITS, cmd.item);
+      return typeof cmd.item === 'string' && Object.hasOwn(UNITS, cmd.item) && isInt(cmd.from) && cmd.from > 0;
     case 'cancelBuild':
       return isInt(cmd.id) && cmd.id > 0;
     case 'surrender':
@@ -189,7 +189,7 @@ export function cleanCommand(cmd: Command): Command {
       return { t: 'stop', ids: [...cmd.ids] };
     case 'build':
     case 'cancel':
-      return { t: cmd.t, item: cmd.item };
+      return { t: cmd.t, item: cmd.item, from: cmd.from };
     case 'cancelBuild':
       return { t: 'cancelBuild', id: cmd.id };
     case 'surrender':

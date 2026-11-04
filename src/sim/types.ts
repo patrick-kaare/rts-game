@@ -72,8 +72,11 @@ export interface Entity {
   rallyY: number;
   /** Buildings under construction: progress out of itemProgressTotal. -1 once complete (and always for units). */
   build: number;
+  /** Barracks and factories: what this building is training. Null for everything else. */
+  queue: Queue | null;
 }
 
+/** A producer's queue: the first item is being made. */
 export interface Queue {
   items: ItemType[];
   /** Progress out of itemProgressTotal: the build speed percentage per tick, scaled by power efficiency. */
@@ -87,7 +90,6 @@ export interface Player {
   credits: number;
   powerProduced: number;
   powerUsed: number;
-  queues: Record<QueueKind, Queue>;
   defeated: boolean;
   /** Players on the same team are allies. Players without a lobby team get a team of their own. */
   team: number;
@@ -105,9 +107,9 @@ export type Command =
   | { t: 'dock'; ids: number[]; refinery: number }
   | { t: 'stop'; ids: number[] }
   | { t: 'rally'; ids: number[]; x: number; y: number }
-  /** Queue a unit at its producer. */
-  | { t: 'build'; item: UnitType }
-  | { t: 'cancel'; item: UnitType }
+  /** Queue a unit at the producer building `from`; each building trains from its own queue. */
+  | { t: 'build'; item: UnitType; from: number }
+  | { t: 'cancel'; item: UnitType; from: number }
   /** Start building a structure in place; the full cost is paid now. Walls may give an end tile (x2, y2) to lay a straight line of segments. */
   | { t: 'place'; item: BuildingType; x: number; y: number; x2?: number; y2?: number }
   /** Abort an own structure that is still under construction, refunding its cost. */
