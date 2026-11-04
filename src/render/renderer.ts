@@ -199,6 +199,7 @@ export class Renderer {
     for (const e of world.entities.values()) {
       if (e.kind !== 'building' || !this.friendly(e.owner)) continue;
       drawBuilding(b, e.type, e.tx * TILE_PX, e.ty * TILE_PX, e.w, e.h, TEAM[e.owner], e.build >= 0 || isOffline(world, e), aimOf(e));
+      if (e.build >= 0) this.drawScaffold(b, e);
     }
     for (const r of this.remembered.values()) {
       const live = world.entities.get(r.id);
@@ -247,8 +248,9 @@ export class Renderer {
         o.rect(x + 4, y + h / 2 - 3, Math.max(0, (w - 8) * frac), 6).fill(0x38bdf8);
       }
       if (selected && e.owner === me && e.rallyX >= 0) this.rallyLine(o, x + w / 2, y + h, e.rallyX, e.rallyY);
-      if (selected || state.hovered === e.id) this.healthBar(o, x + 4, y - 7, w - 8, e.hp / e.maxHp);
-      if (x + w >= view.x0 && x <= view.x1 && y + h >= view.y0 && y <= view.y1) this.fx.buildingDamage(e);
+      // Scaffolds start at 10% health: that is construction, not damage, so no hp bar, smoke or fire.
+      if (e.build < 0 && (selected || state.hovered === e.id)) this.healthBar(o, x + 4, y - 7, w - 8, e.hp / e.maxHp);
+      if (e.build < 0 && x + w >= view.x0 && x <= view.x1 && y + h >= view.y0 && y <= view.y1) this.fx.buildingDamage(e);
     }
 
     const now = performance.now();
@@ -286,6 +288,26 @@ export class Renderer {
       for (let y = r.ty; y < r.ty + r.h && !seen; y++) for (let x = r.tx; x < r.tx + r.w; x++) if (vis[y * world.w + x]) seen = true;
       if (seen) this.remembered.delete(r.id);
     }
+  }
+
+  /** Diagonal scaffold struts over a building that is still going up. */
+  private drawScaffold(g: Graphics, e: Entity) {
+    const x = e.tx * TILE_PX;
+    const y = e.ty * TILE_PX;
+    const w = e.w * TILE_PX;
+    const h = e.h * TILE_PX;
+    const n = Math.max(e.w, e.h) * 2;
+    for (let k = 1; k < n; k++) {
+      const t = k / n;
+      // Lines at 45 degrees, clipped to the footprint.
+      const a = t * (w + h);
+      const x0 = Math.min(a, w);
+      const y0 = a - x0;
+      const y1 = Math.min(a, h);
+      const x1 = a - y1;
+      g.moveTo(x + x0, y + y0).lineTo(x + x1, y + y1);
+    }
+    g.stroke({ width: 1.5, color: 0xfacc15, alpha: 0.45 });
   }
 
   private healthBar(g: Graphics, x: number, y: number, w: number, frac: number) {
