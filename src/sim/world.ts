@@ -77,7 +77,6 @@ export function createWorld(
       powerProduced: 0,
       powerUsed: 0,
       queues: {
-        building: emptyQueue(),
         infantry: emptyQueue(),
         vehicle: emptyQueue(),
       },
@@ -121,7 +120,7 @@ function oreBed(map: GeneratedMap): Uint8Array {
 }
 
 function emptyQueue() {
-  return { items: [], progress: 0, spent: 0, ready: false };
+  return { items: [], progress: 0, spent: 0 };
 }
 
 function baseEntity(world: World, owner: number): Entity {
@@ -157,6 +156,7 @@ function baseEntity(world: World, owner: number): Entity {
     h: 0,
     rallyX: -1,
     rallyY: -1,
+    build: -1,
   };
 }
 
@@ -171,7 +171,8 @@ export function addUnit(world: World, owner: number, type: UnitType, x: number, 
   return e;
 }
 
-export function addBuilding(world: World, owner: number, type: BuildingType, tx: number, ty: number): Entity {
+/** `constructing`: it starts as a scaffold at 10% health and has to be built up (see updateConstruction). */
+export function addBuilding(world: World, owner: number, type: BuildingType, tx: number, ty: number, constructing = false): Entity {
   const def = BUILDINGS[type];
   const e = baseEntity(world, owner);
   e.kind = 'building';
@@ -183,6 +184,10 @@ export function addBuilding(world: World, owner: number, type: BuildingType, tx:
   e.x = e.px = tx * TILE + (def.w * TILE) / 2;
   e.y = e.py = ty * TILE + (def.h * TILE) / 2;
   e.hp = e.maxHp = def.hp;
+  if (constructing) {
+    e.build = 0;
+    e.hp = Math.max(1, Math.floor(def.hp / 10));
+  }
   world.entities.set(e.id, e);
   for (let y = ty; y < ty + def.h; y++) {
     for (let x = tx; x < tx + def.w; x++) {
@@ -271,7 +276,14 @@ export function areAllies(world: World, a: number, b: number): boolean {
   return world.players[a].team === world.players[b].team;
 }
 
+/** Whether the owner has a finished building of this type. */
 export function hasBuilding(world: World, owner: number, type: string): boolean {
+  for (const e of world.entities.values()) if (e.owner === owner && e.kind === 'building' && e.type === type && e.build < 0) return true;
+  return false;
+}
+
+/** Whether the owner has one of these, finished or still under construction. */
+export function ownsBuilding(world: World, owner: number, type: string): boolean {
   for (const e of world.entities.values()) if (e.owner === owner && e.kind === 'building' && e.type === type) return true;
   return false;
 }

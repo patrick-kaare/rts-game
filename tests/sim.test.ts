@@ -8,7 +8,7 @@ import { DEFAULT_RULES, ORE_OPTIONS, type Difficulty, type GameRules } from '../
 import { GEM_VALUE, ORE_GROW_CAP, ORE_GROW_INTERVAL } from '../src/sim/data/units';
 import { acquireTarget } from '../src/sim/systems/combat';
 import { canPlace, wallLine } from '../src/sim/systems/construction';
-import { powerEfficiency, updatePower } from '../src/sim/systems/production';
+import { canBuild, powerEfficiency, updatePower } from '../src/sim/systems/production';
 import { updateFog } from '../src/sim/systems/fog';
 import { stepWorld } from '../src/sim/step';
 import { TILE, Terrain, type Entity, type World } from '../src/sim/types';
@@ -49,7 +49,7 @@ describe('construction', () => {
     w.players[0].credits = 10000;
     addBuilding(w, 0, 'cy', 10, 10);
     expect(canPlace(w, 0, 'power', 14, 10)).toBe(true);
-    expect(canPlace(w, 0, 'power', 20, 10)).toBe(false); // too far
+    expect(canPlace(w, 0, 'power', 24, 10)).toBe(false); // too far
     expect(canPlace(w, 0, 'power', 11, 11)).toBe(false); // overlaps
     expect(canPlace(w, 1, 'power', 14, 10)).toBe(false); // not their base
     addUnit(w, 0, 'rifleman', 14 * TILE + 10, 10 * TILE + 10);
@@ -63,8 +63,9 @@ describe('economy', () => {
     addBuilding(w, 0, 'cy', 5, 5);
     addBuilding(w, 0, 'power', 9, 5);
     for (let y = 15; y < 18; y++) for (let x = 5; x < 8; x++) w.ore[y * w.w + x] = 400;
-    w.players[0].queues.building = { items: ['refinery'], progress: 600, spent: 1500, ready: true };
     applyCommand(w, 0, { t: 'place', item: 'refinery', x: 5, y: 9 });
+    expect([...w.entities.values()].some((e) => e.type === 'harvester')).toBe(false); // still going up
+    for (let i = 0; i < 200; i++) stepWorld(w);
     expect([...w.entities.values()].some((e) => e.type === 'harvester')).toBe(true);
     const before = w.players[0].credits;
     for (let i = 0; i < 1500; i++) stepWorld(w);
@@ -348,12 +349,25 @@ describe('defenses', () => {
     expect(wall.hp).toBeLessThan(wall.maxHp);
   });
 
-  it('walls and defenses do not extend the build area', () => {
-    const w = base();
+  it('walls never extend the build area, defenses and scaffolds only as far as they should', () => {
+    const w = flatWorld();
     addBuilding(w, 0, 'wall', 12, 20);
+    expect(canPlace(w, 0, 'power', 12, 22)).toBe(false);
     addBuilding(w, 0, 'turret', 15, 20);
-    expect(canPlace(w, 0, 'power', 17, 20)).toBe(false);
-    expect(canPlace(w, 0, 'power', 12, 22)).toBe(true);
+    expect(canPlace(w, 0, 'power', 17, 20)).toBe(true); // within the turret's radius
+    expect(canPlace(w, 0, 'power', 21, 20)).toBe(false); // beyond it
+    const w2 = flatWorld();
+    addBuilding(w2, 0, 'power', 20, 20, true);
+    expect(canPlace(w2, 0, 'power', 23, 20)).toBe(false); // a scaffold extends nothing
+  });
+
+  it('bigger buildings reach further: the more you build out, the more you can build out', () => {
+    const w = flatWorld();
+    addBuilding(w, 0, 'cy', 10, 10);
+    expect(canPlace(w, 0, 'power', 25, 10)).toBe(false);
+    addBuilding(w, 0, 'power', 18, 10);
+    expect(canPlace(w, 0, 'power', 25, 10)).toBe(true);
+    expect(canPlace(w, 0, 'power', 40, 10)).toBe(false);
   });
 
   it('a player with only walls left is defeated', () => {
@@ -437,21 +451,16 @@ describe('low power', () => {
 });
 
 describe('wall lines', () => {
-  function ready(w: World) {
-    w.players[0].queues.building = { items: ['wall'], progress: 4000, spent: 25, ready: true };
-  }
   const walls = (w: World) => [...w.entities.values()].filter((e) => e.type === 'wall');
 
-  it('places a line and charges each extra segment', () => {
+  it('places a line and charges every segment', () => {
     const w = flatWorld();
     addBuilding(w, 0, 'cy', 5, 5);
     w.players[0].credits = 1000;
-    ready(w);
     applyCommand(w, 0, { t: 'place', item: 'wall', x: 8, y: 5, x2: 13, y2: 6 });
-    // Snapped to the row, 6 segments, 5 of them paid on placement.
+    // Snapped to the row, 6 segments, all paid on placement.
     expect(walls(w).map((e) => [e.tx, e.ty])).toEqual([5, 6, 7, 8, 9, 10].map((k) => [k + 3, 5]));
-    expect(w.players[0].credits).toBe(1000 - 5 * 25);
-    expect(w.players[0].queues.building.items).toEqual([]);
+    expect(w.players[0].credits).toBe(1000 - 6 * 25);
   });
 
   it('is capped, stops at obstacles and at the credit limit', () => {
@@ -460,8 +469,8 @@ describe('wall lines', () => {
     expect(wallLine(w, 0, 8, 5, 30, 5, 10000)).toHaveLength(8);
     w.blocked[5 * w.w + 11] = 1;
     expect(wallLine(w, 0, 8, 5, 30, 5, 10000)).toHaveLength(3);
-    expect(wallLine(w, 0, 8, 5, 30, 5, 50)).toHaveLength(3);
-    expect(wallLine(w, 0, 8, 5, 30, 5, 49)).toHaveLength(2);
+    expect(wallLine(w, 0, 8, 5, 30, 5, 75)).toHaveLength(3);
+    expect(wallLine(w, 0, 8, 5, 30, 5, 74)).toHaveLength(2);
     // The first segment still has to be near the base.
     expect(wallLine(w, 0, 30, 30, 35, 30, 10000)).toHaveLength(0);
   });
@@ -1003,5 +1012,138 @@ describe('terrain', () => {
     expect(canPlace(w, 0, 'power', 8, 5)).toBe(false);
     paint(w, 8, 5, 9, 6, Terrain.Bridge);
     expect(canPlace(w, 0, 'power', 8, 5)).toBe(false);
+  });
+});
+
+describe('building in place', () => {
+  function yard(): World {
+    const w = flatWorld();
+    addBuilding(w, 0, 'cy', 5, 5);
+    return w;
+  }
+  const find = (w: World, type: string) => [...w.entities.values()].find((e) => e.owner === 0 && e.type === type);
+
+  it('pays up front, builds over time and only then works', () => {
+    const w = yard();
+    const credits = w.players[0].credits;
+    applyCommand(w, 0, { t: 'place', item: 'power', x: 9, y: 5 });
+    const b = find(w, 'power')!;
+    expect(w.players[0].credits).toBe(credits - 300);
+    expect(b.build).toBe(0);
+    expect(b.hp).toBeLessThan(b.maxHp);
+    stepWorld(w);
+    expect(w.players[0].powerProduced).toBe(15); // only the yard
+    expect(canBuild(w, 0, 'barracks')).toBe(false); // needs a finished power plant
+    for (let i = 0; i < 130; i++) stepWorld(w);
+    expect(b.build).toBe(-1);
+    expect(b.hp).toBe(b.maxHp);
+    expect(w.players[0].powerProduced).toBe(115);
+    expect(canBuild(w, 0, 'barracks')).toBe(true);
+  });
+
+  it('builds several structures at once and refuses what is unaffordable', () => {
+    const w = yard();
+    applyCommand(w, 0, { t: 'place', item: 'power', x: 9, y: 5 });
+    applyCommand(w, 0, { t: 'place', item: 'power', x: 9, y: 8 });
+    expect([...w.entities.values()].filter((e) => e.type === 'power')).toHaveLength(2);
+    w.players[0].credits = 100;
+    applyCommand(w, 0, { t: 'place', item: 'power', x: 12, y: 5 });
+    expect([...w.entities.values()].filter((e) => e.type === 'power')).toHaveLength(2);
+  });
+
+  it('cancelling a scaffold refunds it', () => {
+    const w = yard();
+    const credits = w.players[0].credits;
+    applyCommand(w, 0, { t: 'place', item: 'power', x: 9, y: 5 });
+    applyCommand(w, 0, { t: 'cancelBuild', id: find(w, 'power')!.id });
+    expect(find(w, 'power')).toBeUndefined();
+    expect(w.players[0].credits).toBe(credits);
+    // Finished buildings cannot be cancelled.
+    const cy = find(w, 'cy')!;
+    applyCommand(w, 0, { t: 'cancelBuild', id: cy.id });
+    expect(find(w, 'cy')).toBeDefined();
+  });
+
+  it('needs a yard for everything, and a lost yard can be rebuilt, one at a time', () => {
+    const w = yard();
+    addBuilding(w, 0, 'power', 9, 5);
+    expect(canBuild(w, 0, 'cy')).toBe(false); // already has one
+    removeEntity(w, find(w, 'cy')!);
+    expect(canBuild(w, 0, 'power')).toBe(false);
+    expect(canBuild(w, 0, 'cy')).toBe(true);
+    applyCommand(w, 0, { t: 'place', item: 'cy', x: 12, y: 5 });
+    expect(find(w, 'cy')!.build).toBe(0);
+    expect(canBuild(w, 0, 'cy')).toBe(false); // one at a time, even under construction
+    for (let i = 0; i < 200; i++) stepWorld(w);
+    expect(find(w, 'cy')!.build).toBe(-1);
+    expect(canBuild(w, 0, 'power')).toBe(true);
+  });
+
+  it('is part of the state hash', () => {
+    const a = yard();
+    const b = yard();
+    applyCommand(a, 0, { t: 'place', item: 'power', x: 9, y: 5 });
+    applyCommand(b, 0, { t: 'place', item: 'power', x: 9, y: 5 });
+    stepWorld(a);
+    expect(stateHash(a)).not.toBe(stateHash(b));
+  });
+
+  it('the commands pass protocol validation', () => {
+    expect(isValidCommand({ t: 'cancelBuild', id: 4 })).toBe(true);
+    expect(isValidCommand({ t: 'cancelBuild', id: 'x' })).toBe(false);
+    expect(isValidCommand({ t: 'surrender' })).toBe(true);
+    expect(isValidCommand({ t: 'build', item: 'power' })).toBe(false); // structures go through place
+  });
+});
+
+describe('defeat and surrender', () => {
+  it('a player with no yard, no money for one and no army is out', () => {
+    const w = flatWorld();
+    addBuilding(w, 0, 'power', 5, 5);
+    w.players[0].credits = 500;
+    for (let i = 0; i < 10; i++) stepWorld(w);
+    expect(w.players[0].defeated).toBe(true);
+    expect(w.winner).toBe(1);
+  });
+
+  it('money for a new yard, an armed unit or a harvester keeps them in', () => {
+    const rich = flatWorld();
+    addBuilding(rich, 0, 'power', 5, 5);
+    rich.players[0].credits = 2000;
+    for (let i = 0; i < 10; i++) stepWorld(rich);
+    expect(rich.players[0].defeated).toBe(false);
+
+    const armed = flatWorld();
+    addBuilding(armed, 0, 'power', 5, 5);
+    armed.players[0].credits = 0;
+    addUnit(armed, 0, 'rifleman', 20 * TILE, 20 * TILE);
+    for (let i = 0; i < 10; i++) stepWorld(armed);
+    expect(armed.players[0].defeated).toBe(false);
+
+    const harv = flatWorld();
+    addBuilding(harv, 0, 'power', 5, 5);
+    harv.players[0].credits = 0;
+    addUnit(harv, 0, 'harvester', 20 * TILE, 20 * TILE);
+    for (let i = 0; i < 10; i++) stepWorld(harv);
+    expect(harv.players[0].defeated).toBe(false);
+  });
+
+  it('giving up removes everything and ends a two player match at once', () => {
+    const w = flatWorld();
+    addBuilding(w, 0, 'cy', 5, 5);
+    addUnit(w, 0, 'rifleman', 20 * TILE, 20 * TILE);
+    applyCommand(w, 0, { t: 'surrender' });
+    expect([...w.entities.values()].some((e) => e.owner === 0)).toBe(false);
+    expect(w.players[0].defeated).toBe(true);
+    expect(w.winner).toBe(1);
+  });
+
+  it('giving up in a bigger match leaves the others playing', () => {
+    const w = createWorld(3, 3);
+    applyCommand(w, 1, { t: 'surrender' });
+    expect(w.players[1].defeated).toBe(true);
+    expect(w.winner).toBe(-1);
+    applyCommand(w, 2, { t: 'surrender' });
+    expect(w.winner).toBe(0);
   });
 });

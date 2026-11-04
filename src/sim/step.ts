@@ -1,5 +1,6 @@
 import { separateUnits } from './systems/movement';
 import { updateDefense } from './systems/combat';
+import { updateConstruction } from './systems/construction';
 import { updateOre } from './systems/economy';
 import { updateFog } from './systems/fog';
 import { updatePower, updateProduction } from './systems/production';
@@ -21,10 +22,11 @@ export function stepWorld(world: World): void {
   }
   updatePower(world);
   updateProduction(world);
+  updateConstruction(world);
   // Map iteration is insertion (= id) order, which keeps the sim deterministic.
   for (const e of world.entities.values()) {
     if (e.kind === 'unit') updateUnit(world, e);
-    else if (buildingDef(e).weapon) updateDefense(world, e);
+    else if (e.build < 0 && buildingDef(e).weapon) updateDefense(world, e);
   }
   updateOre(world);
   separateUnits(world);

@@ -73,18 +73,12 @@ export class AIController {
   private manageBase(world: World) {
     const me = world.players[this.player];
     const order = this.buildOrder(world);
-    const q = me.queues.building;
-    if (q.ready) {
-      const type = q.items[0] as BuildingType;
-      const spot = this.findSpot(world, type);
-      if (spot) this.send({ t: 'place', item: type, x: spot.x, y: spot.y });
-      else this.send({ t: 'cancel', item: type });
-      return;
-    }
-    if (q.items.length) return;
+    // One structure at a time: wait for the current one to finish.
+    for (const e of world.entities.values()) if (e.owner === this.player && e.kind === 'building' && e.build >= 0 && !isWall(e)) return;
 
     let next: BuildingType | null = null;
-    if (isLowPower(me) || me.powerProduced - me.powerUsed < 10) next = 'power';
+    if (!countBuildings(world, this.player, 'cy')) next = 'cy';
+    else if (isLowPower(me) || me.powerProduced - me.powerUsed < 10) next = 'power';
     else {
       const counts: Partial<Record<BuildingType, number>> = {};
       for (const b of order) {
@@ -95,9 +89,9 @@ export class AIController {
         }
       }
     }
-    if (next && canBuild(world, this.player, next) && me.credits >= itemCost(next) / 3) {
-      this.send({ t: 'build', item: next });
-    }
+    if (!next || !canBuild(world, this.player, next) || me.credits < itemCost(next)) return;
+    const spot = this.findSpot(world, next);
+    if (spot) this.send({ t: 'place', item: next, x: spot.x, y: spot.y });
   }
 
   /**

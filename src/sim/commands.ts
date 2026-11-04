@@ -1,12 +1,13 @@
 import { PRODUCER, isBuildingType, queueKindOf } from './data/items';
+import { updateVictory } from './systems/victory';
 import { bfsFind } from './pathfinding';
 import { BUILDINGS } from './data/buildings';
 import { canPlace, wallLine } from './systems/construction';
 import { startHarvesting } from './systems/economy';
 import { clearPath, setPath } from './systems/movement';
-import { MAX_UNIT_QUEUE, canBuild, spawnUnit } from './systems/production';
-import { TILE, type Command, type Entity, type World } from './types';
-import { addBuilding, areAllies, inBounds, unitDef } from './world';
+import { MAX_UNIT_QUEUE, canBuild } from './systems/production';
+import { TILE, type BuildingType, type Command, type Entity, type World } from './types';
+import { addBuilding, areAllies, inBounds, removeEntity, unitDef } from './world';
 
 /** The only way player input changes the simulation. Invalid commands are ignored. */
 export function applyCommand(world: World, playerId: number, cmd: Command): void {
@@ -79,16 +80,17 @@ export function applyCommand(world: World, playerId: number, cmd: Command): void
       return;
     }
     case 'build': {
-      if (!canBuild(world, playerId, cmd.item)) return;
-      const q = p.queues[queueKindOf(cmd.item)];
-      if (isBuildingType(cmd.item)) {
-        if (q.items.length > 0) return;
-      } else if (q.items.length >= MAX_UNIT_QUEUE) return;
+      const kind = queueKindOf(cmd.item);
+      if (!kind || !canBuild(world, playerId, cmd.item)) return;
+      const q = p.queues[kind];
+      if (q.items.length >= MAX_UNIT_QUEUE) return;
       q.items.push(cmd.item);
       return;
     }
     case 'cancel': {
-      const q = p.queues[queueKindOf(cmd.item)];
+      const kind = queueKindOf(cmd.item);
+      if (!kind) return;
+      const q = p.queues[kind];
       const idx = q.items.lastIndexOf(cmd.item);
       if (idx < 0) return;
       q.items.splice(idx, 1);
@@ -96,28 +98,35 @@ export function applyCommand(world: World, playerId: number, cmd: Command): void
         p.credits += q.spent;
         q.progress = 0;
         q.spent = 0;
-        q.ready = false;
       }
       return;
     }
     case 'place': {
-      const q = p.queues.building;
-      if (!q.ready || q.items[0] !== cmd.item || !isBuildingType(cmd.item)) return;
+      if (!isBuildingType(cmd.item) || !canBuild(world, playerId, cmd.item)) return;
+      const cost = BUILDINGS[cmd.item].cost;
       if (cmd.item === 'wall') {
-        // The queue paid for the first segment; each extra one is charged now.
         const tiles = wallLine(world, playerId, cmd.x, cmd.y, cmd.x2 ?? cmd.x, cmd.y2 ?? cmd.y, p.credits);
         if (tiles.length === 0) return;
-        p.credits -= (tiles.length - 1) * BUILDINGS.wall.cost;
-        for (const [x, y] of tiles) addBuilding(world, playerId, 'wall', x, y);
+        p.credits -= tiles.length * cost;
+        for (const [x, y] of tiles) addBuilding(world, playerId, 'wall', x, y, true);
       } else {
-        if (!canPlace(world, playerId, cmd.item, cmd.x, cmd.y)) return;
-        const b = addBuilding(world, playerId, cmd.item, cmd.x, cmd.y);
-        if (cmd.item === 'refinery') spawnUnit(world, playerId, 'harvester', b);
+        if (p.credits < cost || !canPlace(world, playerId, cmd.item, cmd.x, cmd.y)) return;
+        p.credits -= cost;
+        addBuilding(world, playerId, cmd.item, cmd.x, cmd.y, true);
       }
-      q.items = [];
-      q.ready = false;
-      q.progress = 0;
-      q.spent = 0;
+      return;
+    }
+    case 'cancelBuild': {
+      const b = world.entities.get(cmd.id);
+      if (!b || b.owner !== playerId || b.kind !== 'building' || b.build < 0) return;
+      p.credits += BUILDINGS[b.type as BuildingType].cost;
+      removeEntity(world, b);
+      return;
+    }
+    case 'surrender': {
+      for (const e of [...world.entities.values()]) if (e.owner === playerId) removeEntity(world, e);
+      p.defeated = true;
+      updateVictory(world, true);
       return;
     }
   }

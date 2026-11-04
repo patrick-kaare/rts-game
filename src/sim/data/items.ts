@@ -10,14 +10,14 @@ export function isUnitType(item: ItemType): item is UnitType {
   return item in UNITS;
 }
 
-export function queueKindOf(item: ItemType): QueueKind {
-  if (isBuildingType(item)) return 'building';
+/** The unit queue an item is made in, or null for structures (they are placed and built in place). */
+export function queueKindOf(item: ItemType): QueueKind | null {
+  if (isBuildingType(item)) return null;
   return item === 'rifleman' ? 'infantry' : 'vehicle';
 }
 
-/** Building type that must exist for a queue to make progress. */
+/** Building type that must exist for a unit queue to make progress. */
 export const PRODUCER: Record<QueueKind, BuildingType> = {
-  building: 'cy',
   infantry: 'barracks',
   vehicle: 'factory',
 };
@@ -43,8 +43,8 @@ export function itemName(item: ItemType): string {
   return isBuildingType(item) ? BUILDINGS[item].name : UNITS[item].name;
 }
 
-export const BUILD_MENU: Record<QueueKind, ItemType[]> = {
-  building: ['power', 'refinery', 'barracks', 'factory', 'wall', 'pillbox', 'turret'],
+export const BUILD_MENU: Record<'building' | QueueKind, ItemType[]> = {
+  building: ['cy', 'power', 'refinery', 'barracks', 'factory', 'wall', 'pillbox', 'turret'],
   infantry: ['rifleman'],
   vehicle: ['jeep', 'tank', 'harvester'],
 };

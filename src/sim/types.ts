@@ -7,7 +7,8 @@ export const TICK_MS = 1000 / TICK_RATE;
 export type UnitType = 'rifleman' | 'jeep' | 'tank' | 'harvester';
 export type BuildingType = 'cy' | 'power' | 'refinery' | 'barracks' | 'factory' | 'wall' | 'pillbox' | 'turret';
 export type ItemType = UnitType | BuildingType;
-export type QueueKind = 'building' | 'infantry' | 'vehicle';
+/** Units are made in queues at their producer building; structures are placed and built in place. */
+export type QueueKind = 'infantry' | 'vehicle';
 export type Armor = 'infantry' | 'vehicle' | 'building';
 
 export const Terrain = { Grass: 0, Rock: 1, Water: 2, Forest: 3, Road: 4, Bridge: 5 } as const;
@@ -69,6 +70,8 @@ export interface Entity {
   /** Producers: tile new units walk to, -1 if none. */
   rallyX: number;
   rallyY: number;
+  /** Buildings under construction: progress out of itemProgressTotal. -1 once complete (and always for units). */
+  build: number;
 }
 
 export interface Queue {
@@ -77,8 +80,6 @@ export interface Queue {
   progress: number;
   /** Credits spent on the current item so far. */
   spent: number;
-  /** Building finished and waiting for placement. */
-  ready: boolean;
 }
 
 export interface Player {
@@ -104,10 +105,15 @@ export type Command =
   | { t: 'dock'; ids: number[]; refinery: number }
   | { t: 'stop'; ids: number[] }
   | { t: 'rally'; ids: number[]; x: number; y: number }
-  | { t: 'build'; item: ItemType }
-  | { t: 'cancel'; item: ItemType }
-  /** Walls may give an end tile (x2, y2) to place a straight line of segments. */
-  | { t: 'place'; item: BuildingType; x: number; y: number; x2?: number; y2?: number };
+  /** Queue a unit at its producer. */
+  | { t: 'build'; item: UnitType }
+  | { t: 'cancel'; item: UnitType }
+  /** Start building a structure in place; the full cost is paid now. Walls may give an end tile (x2, y2) to lay a straight line of segments. */
+  | { t: 'place'; item: BuildingType; x: number; y: number; x2?: number; y2?: number }
+  /** Abort an own structure that is still under construction, refunding its cost. */
+  | { t: 'cancelBuild'; id: number }
+  /** Give up: the player is out and everything they own is removed. */
+  | { t: 'surrender' };
 
 export interface PlayerCommand {
   player: number;

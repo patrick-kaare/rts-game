@@ -747,3 +747,25 @@ body {
 .lobby-box input.invalid {
   border-color: var(--warn);
 }
+
+/* Give up: small and out of the way at the bottom of the sidebar. */
+.giveup {
+  margin-top: auto;
+  align-self: flex-start;
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+  padding: 3px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.giveup:hover {
+  color: #ef4444;
+  border-color: #ef4444;
+}
+
+.giveup[hidden] {
+  display: none;
+}

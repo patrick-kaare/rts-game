@@ -42,6 +42,7 @@ export function stateHash(world: World): number {
     mix(e.order.t.length);
     mix(e.rallyX);
     mix(e.rallyY);
+    mix(e.build);
   }
   for (let i = 0; i < world.ore.length; i++) if (world.ore[i]) mix(i * 65536 + world.ore[i] + (world.gems[i] ? 1 << 30 : 0));
   return h >>> 0;

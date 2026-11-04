@@ -2,9 +2,10 @@ import { Application, Container, Graphics, Sprite, Texture } from 'pixi.js';
 import { TILE_PX, type ClientState } from '../client';
 import type { Camera } from '../input/camera';
 import { BUILDINGS } from '../sim/data/buildings';
+import { itemProgressTotal } from '../sim/data/items';
 import { canPlace, tileBuildable, wallLine, wallLineTiles } from '../sim/systems/construction';
 import { isLowPower } from '../sim/systems/production';
-import { TILE, Terrain, type Entity, type SimEvent, type World } from '../sim/types';
+import { TILE, Terrain, type BuildingType, type Entity, type SimEvent, type World } from '../sim/types';
 import { areAllies, buildingDef } from '../sim/world';
 import { Effects } from './effects';
 import { COLORS, TEAM, hpColor } from './palette';
@@ -197,7 +198,7 @@ export class Renderer {
     const b = this.buildings.clear();
     for (const e of world.entities.values()) {
       if (e.kind !== 'building' || !this.friendly(e.owner)) continue;
-      drawBuilding(b, e.type, e.tx * TILE_PX, e.ty * TILE_PX, e.w, e.h, TEAM[e.owner], isOffline(world, e), aimOf(e));
+      drawBuilding(b, e.type, e.tx * TILE_PX, e.ty * TILE_PX, e.w, e.h, TEAM[e.owner], e.build >= 0 || isOffline(world, e), aimOf(e));
     }
     for (const r of this.remembered.values()) {
       const live = world.entities.get(r.id);
@@ -239,6 +240,12 @@ export class Renderer {
       const w = e.w * TILE_PX;
       const h = e.h * TILE_PX;
       if (selected) this.brackets(o, x, y, w, h);
+      if (e.build >= 0) {
+        // Under construction: a progress bar across the footprint.
+        const frac = e.build / itemProgressTotal(e.type as BuildingType);
+        o.rect(x + 3, y + h / 2 - 4, w - 6, 8).fill(0x000000);
+        o.rect(x + 4, y + h / 2 - 3, Math.max(0, (w - 8) * frac), 6).fill(0x38bdf8);
+      }
       if (selected && e.owner === me && e.rallyX >= 0) this.rallyLine(o, x + w / 2, y + h, e.rallyX, e.rallyY);
       if (selected || state.hovered === e.id) this.healthBar(o, x + 4, y - 7, w - 8, e.hp / e.maxHp);
       if (x + w >= view.x0 && x <= view.x1 && y + h >= view.y0 && y <= view.y1) this.fx.buildingDamage(e);

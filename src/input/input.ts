@@ -78,7 +78,7 @@ export class Input {
       return;
     }
     if (st.placing) {
-      this.tryPlace();
+      this.tryPlace(ev.shiftKey);
       return;
     }
     this.dragStart = p;
@@ -99,7 +99,7 @@ export class Input {
 
   private onUp(ev: MouseEvent) {
     if (ev.button === 0 && this.state.wallStart) {
-      this.placeWall();
+      this.placeWall(ev.shiftKey);
       return;
     }
     if (ev.button !== 0 || !this.dragStart || !this.state.drag) return;
@@ -277,6 +277,16 @@ export class Input {
     const world = this.game.world;
     const units = this.selectedOwnUnits();
     const producers = this.selectedOwnProducers();
+    // Right-clicking structures that are still going up cancels them (refunding their cost).
+    const scaffolds = [...st.selection].filter((id) => {
+      const e = world.entities.get(id);
+      return e && e.kind === 'building' && e.owner === st.localPlayer && e.build >= 0;
+    });
+    if (scaffolds.length && !units.length) {
+      for (const id of scaffolds) this.game.send({ t: 'cancelBuild', id });
+      st.selection.clear();
+      return;
+    }
     if (!units.length && !producers.length) {
       st.selection.clear();
       return;
@@ -318,17 +328,20 @@ export class Input {
     this.game.renderer.marker(tx, ty, kind === 'move' ? 0x4ade80 : 0xf97316);
   }
 
-  private tryPlace() {
+  /** Start building at the ghost. Holding Shift stays in placing mode, while the credits last. */
+  private tryPlace(keep: boolean) {
     const st = this.state;
     if (!st.placing) return;
     const def = BUILDINGS[st.placing];
     const { tx, ty } = placementOrigin(st, this.game.camera, def.w, def.h);
-    if (!canPlace(this.game.world, st.localPlayer, st.placing, tx, ty)) return;
+    const credits = this.game.world.players[st.localPlayer].credits;
+    if (credits < def.cost || !canPlace(this.game.world, st.localPlayer, st.placing, tx, ty)) return;
     this.game.send({ t: 'place', item: st.placing, x: tx, y: ty });
-    st.placing = null;
+    // A yard is a one-off; and the next placement needs the money, which the sim only takes a tick or two later.
+    if (!keep || st.placing === 'cy' || credits < def.cost * 2) st.placing = null;
   }
 
-  private placeWall() {
+  private placeWall(keepPlacing = false) {
     const st = this.state;
     const start = st.wallStart!;
     st.wallStart = null;
@@ -337,7 +350,7 @@ export class Input {
     const p = this.game.world.players[st.localPlayer];
     if (wallLine(this.game.world, st.localPlayer, start.tx, start.ty, tx, ty, p.credits).length === 0) return;
     this.game.send({ t: 'place', item: 'wall', x: start.tx, y: start.ty, x2: tx, y2: ty });
-    st.placing = null;
+    if (!keepPlacing) st.placing = null;
   }
 
   private updateCursor() {

@@ -3,11 +3,11 @@ import { PRODUCER, isBuildingType, itemCost, itemPrereq, itemProgressTotal, queu
 import { DIFFICULTY } from '../rules';
 import { bfsFind } from '../pathfinding';
 import { TILE, type Entity, type ItemType, type Player, type QueueKind, type UnitType, type World } from '../types';
-import { addUnit, hasBuilding } from '../world';
+import { addUnit, hasBuilding, ownsBuilding } from '../world';
 import { startHarvesting } from './economy';
 import { setPath } from './movement';
 
-const QUEUE_KINDS: QueueKind[] = ['building', 'infantry', 'vehicle'];
+const QUEUE_KINDS: QueueKind[] = ['infantry', 'vehicle'];
 export const MAX_UNIT_QUEUE = 10;
 
 export function updatePower(world: World): void {
@@ -21,6 +21,7 @@ export function updatePower(world: World): void {
     if (e.kind !== 'building') continue;
     const pw = BUILDINGS[e.type as keyof typeof BUILDINGS].power;
     const p = world.players[e.owner];
+    if (e.build >= 0) continue; // Still under construction.
     if (pw > 0) p.powerProduced += scaled ? Math.floor((pw * e.hp) / e.maxHp) : pw;
     else p.powerUsed -= pw;
   }
@@ -43,20 +44,31 @@ export function powerEfficiency(world: World, p: Player): number {
   return Math.max(MIN_POWER_EFFICIENCY, Math.floor((p.powerProduced * 100) / p.powerUsed));
 }
 
-/** Whether the item's prerequisites and producer exist for this player. */
+/**
+ * Whether the item's prerequisites and producer exist for this player. Structures need a finished
+ * construction yard, except the yard itself: only one at a time, so a destroyed one can be rebuilt.
+ */
 export function canBuild(world: World, owner: number, item: ItemType): boolean {
-  if (isBuildingType(item) && !BUILDINGS[item].buildable) return false;
-  if (!hasBuilding(world, owner, PRODUCER[queueKindOf(item)])) return false;
+  const kind = queueKindOf(item);
+  if (isBuildingType(item)) {
+    if (!BUILDINGS[item].buildable) return false;
+    if (item === 'cy' ? ownsBuilding(world, owner, 'cy') : !hasBuilding(world, owner, 'cy')) return false;
+  } else if (!kind || !hasBuilding(world, owner, PRODUCER[kind])) return false;
   return itemPrereq(item).every((req) => hasBuilding(world, owner, req));
+}
+
+/** Progress per tick for the player's production and construction: build speed scaled by power efficiency. */
+export function buildStep(world: World, p: Player): number {
+  return Math.floor((DIFFICULTY[p.difficulty].build * 2 * powerEfficiency(world, p)) / 100);
 }
 
 export function updateProduction(world: World): void {
   for (const p of world.players) {
     if (p.defeated) continue;
-    const step = Math.floor((DIFFICULTY[p.difficulty].build * 2 * powerEfficiency(world, p)) / 100);
+    const step = buildStep(world, p);
     for (const kind of QUEUE_KINDS) {
       const q = p.queues[kind];
-      if (q.items.length === 0 || q.ready) continue;
+      if (q.items.length === 0) continue;
       const producer = findProducer(world, p.id, kind);
       if (!producer) continue;
       const item = q.items[0];
@@ -71,9 +83,7 @@ export function updateProduction(world: World): void {
         q.progress = next;
       }
       if (q.progress < total) continue;
-      if (kind === 'building') {
-        q.ready = true;
-      } else if (spawnUnit(world, p.id, item as UnitType, producer)) {
+      if (spawnUnit(world, p.id, item as UnitType, producer)) {
         q.items.shift();
         q.progress = 0;
         q.spent = 0;
@@ -85,7 +95,7 @@ export function updateProduction(world: World): void {
 /** The oldest (lowest id) producer building of the right type. */
 export function findProducer(world: World, owner: number, kind: QueueKind): Entity | undefined {
   const type = PRODUCER[kind];
-  for (const e of world.entities.values()) if (e.owner === owner && e.type === type) return e;
+  for (const e of world.entities.values()) if (e.owner === owner && e.type === type && e.build < 0) return e;
   return undefined;
 }
 

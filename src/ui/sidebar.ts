@@ -1,13 +1,15 @@
 import type { Game } from '../game';
 import { TEAM } from '../render/palette';
 import { MAX_WALL_LINE } from '../sim/data/buildings';
-import { BUILD_MENU, isBuildingType, itemBuildTicks, itemCost, itemName, itemPrereq, itemProgressTotal, queueKindOf } from '../sim/data/items';
+import { BUILD_MENU, PRODUCER, isBuildingType, itemBuildTicks, itemCost, itemName, itemPrereq, itemProgressTotal, queueKindOf } from '../sim/data/items';
 import { canBuild, isLowPower, powerEfficiency } from '../sim/systems/production';
 import type { ItemType, QueueKind, World } from '../sim/types';
-import { buildingDef, unitDef } from '../sim/world';
+import { buildingDef, hasBuilding, ownsBuilding, unitDef } from '../sim/world';
 import { Minimap } from './minimap';
 
-const SECTION_TITLES: Record<QueueKind, string> = {
+type SectionKind = 'building' | QueueKind;
+
+const SECTION_TITLES: Record<SectionKind, string> = {
   building: 'Structures',
   infantry: 'Infantry',
   vehicle: 'Vehicles',
@@ -32,7 +34,8 @@ export class Sidebar {
   private info: HTMLDivElement;
   private playerList: HTMLDivElement;
   private stats: HTMLDivElement;
-  private sections: HTMLDivElement[] = [];
+  private sections = new Map<SectionKind, HTMLDivElement>();
+  private giveUp: HTMLButtonElement;
   private help: HTMLDivElement;
   /** Spectators only: whose view to show. */
   private spectate: HTMLDivElement;
@@ -71,7 +74,7 @@ export class Sidebar {
     });
     el.append(this.playerList);
 
-    for (const kind of Object.keys(BUILD_MENU) as QueueKind[]) {
+    for (const kind of Object.keys(BUILD_MENU) as SectionKind[]) {
       const section = div('section');
       const h = document.createElement('h3');
       h.textContent = SECTION_TITLES[kind];
@@ -79,7 +82,7 @@ export class Sidebar {
       for (const item of BUILD_MENU[kind]) grid.append(this.makeButton(item));
       section.append(h, grid);
       el.append(section);
-      this.sections.push(section);
+      this.sections.set(kind, section);
     }
 
     this.info = div('info');
@@ -87,12 +90,21 @@ export class Sidebar {
 
     this.help = div('help');
     el.append(this.help);
+
+    this.giveUp = document.createElement('button');
+    this.giveUp.className = 'giveup';
+    this.giveUp.textContent = 'Give up';
+    this.giveUp.addEventListener('click', () => {
+      if (!game.spectator && window.confirm('Give up and leave the match? All your buildings and units are lost.')) game.send({ t: 'surrender' });
+    });
+    el.append(this.giveUp);
   }
 
   setWorld(world: World) {
     this.minimap.setWorld(world);
     const spectator = this.game.spectator;
     this.spectate.hidden = !spectator;
+    this.giveUp.hidden = spectator;
     this.viewSelect.innerHTML = '';
     if (spectator) {
       this.viewSelect.append(new Option('Whole map (0)', '-1'));
@@ -105,7 +117,14 @@ export class Sidebar {
     this.help.innerHTML = (
       spectator
         ? ['<b>0</b> whole map · <b>1–9</b> player view', 'or click a player above', '<b>LMB</b> select for info', '<b>WASD</b> / <b>arrows</b> / minimap to scroll']
-        : ['<b>LMB</b> select / drag box, <b>Shift</b> add', '<b>RMB</b> move · attack · harvest', '<b>WASD</b> / <b>arrows</b> / minimap to scroll', '<b>RMB</b> on build item: cancel']
+        : [
+            '<b>LMB</b> select / drag box, <b>Shift</b> add',
+            '<b>RMB</b> move · attack · harvest',
+            '<b>WASD</b> / <b>arrows</b> / minimap to scroll',
+            'Structures: pick one, click to build it there (<b>Shift</b> keeps placing)',
+            '<b>RMB</b> on a building going up: cancel',
+            'Select a barracks / factory to train units',
+          ]
     ).join('<br>');
     this.playerList.innerHTML = '';
     this.playerList.hidden = world.players.length <= 2 && !this.game.online && !spectator;
@@ -121,7 +140,7 @@ export class Sidebar {
     const view = this.game.state.view;
     this.viewSelect.value = String(view);
     this.stats.hidden = view < 0;
-    for (const s of this.sections) {
+    for (const s of this.sections.values()) {
       s.hidden = view < 0;
       s.classList.toggle('readonly', this.game.spectator);
     }
@@ -148,8 +167,9 @@ export class Sidebar {
     el.addEventListener('contextmenu', (ev) => {
       ev.preventDefault();
       if (this.game.spectator) return;
-      this.game.send({ t: 'cancel', item });
-      if (this.game.state.placing === item) this.game.state.placing = null;
+      if (isBuildingType(item)) {
+        if (this.game.state.placing === item) this.game.state.placing = null;
+      } else this.game.send({ t: 'cancel', item });
     });
     this.buttons.push({ item, el, icon, progress, badge, status });
     return el;
@@ -158,14 +178,10 @@ export class Sidebar {
   private onClick(item: ItemType) {
     const game = this.game;
     if (game.spectator) return;
-    const p = game.world.players[game.state.localPlayer];
     if (isBuildingType(item)) {
-      const q = p.queues.building;
-      if (q.ready && q.items[0] === item) {
-        game.state.placing = item;
-        return;
-      }
-      if (q.items.length) return;
+      // Structures are placed first and built where they stand.
+      game.state.placing = game.state.placing === item ? null : item;
+      return;
     }
     game.send({ t: 'build', item });
   }
@@ -193,26 +209,62 @@ export class Sidebar {
     const low = isLowPower(p) ? (world.rules.power === 'full' ? ` — LOW (${powerEfficiency(world, p)}%)` : ' — LOW') : '';
     this.powerText.textContent = `Power ${p.powerUsed} / ${p.powerProduced}${low}`;
 
+    this.updateSections(me);
+
+    // Structures going up, per type: how many and how far along the furthest one is.
+    const going = new Map<string, { count: number; frac: number }>();
+    for (const e of world.entities.values()) {
+      if (e.owner !== me || e.kind !== 'building' || e.build < 0) continue;
+      const g = going.get(e.type) ?? { count: 0, frac: 0 };
+      g.count++;
+      g.frac = Math.max(g.frac, e.build / itemProgressTotal(e.type as ItemType));
+      going.set(e.type, g);
+    }
+
     for (const b of this.buttons) {
-      const q = p.queues[queueKindOf(b.item)];
       const available = canBuild(world, me, b.item);
-      const count = q.items.filter((i) => i === b.item).length;
-      const active = q.items[0] === b.item;
-      const busyOther = isBuildingType(b.item) && q.items.length > 0 && !active;
-      b.el.disabled = !available || busyOther;
+      const kind = queueKindOf(b.item);
       b.el.classList.toggle('locked', !available);
       b.el.classList.toggle('placing', this.game.state.placing === b.item);
-      const frac = active ? q.progress / itemProgressTotal(b.item) : 0;
-      b.progress.style.height = `${(1 - frac) * 100}%`;
-      b.progress.style.display = active ? 'block' : 'none';
-      b.badge.textContent = count > 1 ? String(count) : '';
       let status = '';
-      if (!available) status = `Needs ${itemPrereq(b.item).map((r) => shortName(r)).join(', ') || 'yard'}`;
-      else if (active && q.ready) status = 'READY';
-      else if (active && q.progress === 0 && p.credits === 0) status = 'No funds';
+      if (kind) {
+        const q = p.queues[kind];
+        const count = q.items.filter((i) => i === b.item).length;
+        const active = q.items[0] === b.item;
+        b.el.disabled = !available;
+        const frac = active ? q.progress / itemProgressTotal(b.item) : 0;
+        b.progress.style.height = `${(1 - frac) * 100}%`;
+        b.progress.style.display = active ? 'block' : 'none';
+        b.badge.textContent = count > 1 ? String(count) : '';
+        if (!available) status = `Needs ${missing(world, me, b.item)}`;
+        else if (active && q.progress === 0 && p.credits === 0) status = 'No funds';
+      } else {
+        const g = going.get(b.item);
+        const affordable = p.credits >= itemCost(b.item);
+        b.el.disabled = !available || (!affordable && this.game.state.placing !== b.item);
+        b.progress.style.height = g ? `${(1 - g.frac) * 100}%` : '0';
+        b.progress.style.display = g ? 'block' : 'none';
+        b.badge.textContent = g && g.count > 1 ? String(g.count) : '';
+        if (!available) status = b.item === 'cy' && ownsBuilding(world, me, 'cy') ? 'Have one' : `Needs ${missing(world, me, b.item)}`;
+        else if (this.game.state.placing === b.item) status = 'PLACE';
+        else if (!affordable) status = 'No funds';
+      }
       b.status.textContent = status;
-      b.el.classList.toggle('ready', active && q.ready);
+      b.el.classList.remove('ready');
     }
+  }
+
+  /** Structures are always on show; the unit menus only while a finished barracks or factory of the viewed player is selected. */
+  private updateSections(me: number) {
+    const world = this.game.world;
+    const shown = new Set<SectionKind>(['building']);
+    for (const id of this.game.state.selection) {
+      const e = world.entities.get(id);
+      if (!e || e.owner !== me || e.kind !== 'building' || e.build >= 0) continue;
+      if (e.type === PRODUCER.infantry) shown.add('infantry');
+      else if (e.type === PRODUCER.vehicle) shown.add('vehicle');
+    }
+    for (const [kind, section] of this.sections) section.hidden = !shown.has(kind);
   }
 
   /** One row per player, grouped by team: colour, name, and whether they are still in it. */
@@ -225,6 +277,9 @@ export class Sidebar {
     // Players without a lobby team have a solo team above every lobby team, so they sort last.
     const order = [...world.players].sort((a, b) => a.team - b.team || a.id - b.id);
     let lastTeam = -1;
+    // Everyone without a lobby team is listed together, but only when there are real teams to tell them from.
+    const anyTeam = players.some((x) => x.team > 0);
+    let noTeamShown = false;
     const html = order
       .map((p) => {
         const i = p.id;
@@ -234,7 +289,11 @@ export class Sidebar {
         const cls = ['player', p.defeated ? 'defeated' : '', i === me ? 'me' : '', economy && isLowPower(p) ? 'low' : ''].filter(Boolean).join(' ');
         const lobbyTeam = info?.team ?? 0;
         const yours = me >= 0 && p.team === world.players[me].team ? (this.game.spectator ? ' (viewing)' : ' (yours)') : '';
-        const header = lobbyTeam && p.team !== lastTeam ? `<div class="team-header">Team ${lobbyTeam}${yours}</div>` : '';
+        let header = lobbyTeam && p.team !== lastTeam ? `<div class="team-header">Team ${lobbyTeam}${yours}</div>` : '';
+        if (!lobbyTeam && anyTeam && !noTeamShown) {
+          noTeamShown = true;
+          header = '<div class="team-header">No team</div>';
+        }
         lastTeam = p.team;
         return `${header}<div class="${cls}" data-player="${i}"><i style="background:${TEAM[i].css}"></i><span>${escapeHtml(info?.name ?? `Player ${i + 1}`)}</span><em>${status}</em></div>`;
       })
@@ -272,6 +331,14 @@ function escapeHtml(s: string): string {
 
 function shortName(type: string): string {
   return isBuildingType(type as ItemType) ? itemName(type as ItemType) : type;
+}
+
+/** What the player still lacks to build an item, for the button label. */
+function missing(world: World, owner: number, item: ItemType): string {
+  const need: string[] = itemPrereq(item).filter((r) => !hasBuilding(world, owner, r)).map(shortName);
+  const producer = isBuildingType(item) ? 'cy' : PRODUCER[queueKindOf(item)!];
+  if (!hasBuilding(world, owner, producer)) need.unshift(shortName(producer));
+  return need.join(', ') || 'yard';
 }
 
 function div(cls: string) {

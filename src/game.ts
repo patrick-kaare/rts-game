@@ -54,6 +54,8 @@ export class Game {
   private acc = 0;
   private lastPump = performance.now();
   private lastFrame = performance.now();
+  /** The seat this client played from, kept when a defeated player turns into a spectator. -1 for a pure spectator. */
+  private seat = -1;
   private gameOver = false;
   private shownDefeat = false;
   private connectionLost = false;
@@ -133,6 +135,7 @@ export class Game {
     // The pointer hasn't moved just because a new game started.
     const mouse = this.state.mouse;
     this.state = createClientState(you);
+    this.seat = you;
     this.state.mouse = mouse;
     this.camera = new Camera(this.world.w * TILE_PX, this.world.h * TILE_PX);
     this.resize();
@@ -157,6 +160,21 @@ export class Game {
     // Spectators never command anyone.
     if (this.spectator) return;
     this.transport.send(this.state.localPlayer, cmd);
+  }
+
+  /** A defeated player keeps watching: from now on they are a spectator (whole map view, no orders). */
+  private becomeSpectator() {
+    const me = this.state.localPlayer;
+    if (me < 0) return;
+    this.state.localPlayer = -1;
+    this.state.selection.clear();
+    this.state.placing = null;
+    this.state.wallStart = null;
+    this.state.view = -1;
+    this.renderer.setWorld(this.world, -1);
+    this.sidebar.setWorld(this.world);
+    this.showOverlay(null, '');
+    this.centerOnBase();
   }
 
   /** Spectators: show the whole map (-1) or one player's view, and jump to that player's base. */
@@ -265,10 +283,11 @@ export class Game {
     }
     if (world.winner >= 0 && !this.gameOver) {
       this.gameOver = true;
-      const me = this.state.localPlayer;
+      // A defeated player who kept watching still counts as part of their side: their team may have won.
+      const me = this.seat;
       const draw = world.winner >= world.players.length;
       const won = !draw && me >= 0 && areAllies(world, world.winner, me);
-      const title = this.spectator ? 'Match over' : won ? 'Victory' : 'Defeat';
+      const title = me < 0 ? 'Match over' : draw ? 'Draw' : won ? 'Victory' : 'Defeat';
       this.showOverlay(title, draw ? 'Nobody survived.' : this.winnerText(won), this.endButtons());
     } else if (world.winner < 0 && !this.shownDefeat && !this.spectator && world.players[this.state.localPlayer].defeated) {
       // Knocked out while others play on: let the player watch or leave.
@@ -277,7 +296,7 @@ export class Game {
       const alliesLeft = world.players.some((p) => p.id !== me && !p.defeated && areAllies(world, p.id, me));
       const text = alliesLeft ? 'Your base has been destroyed. Your allies fight on.' : 'Your base has been destroyed. The others play on.';
       this.showOverlay('Defeat', text, [
-        { label: 'Keep watching', action: () => this.showOverlay(null, '') },
+        { label: 'Keep watching', action: () => this.becomeSpectator() },
         ...this.endButtons(),
       ]);
     }
@@ -298,8 +317,6 @@ export class Game {
     const behind = this.behind();
     if (this.net && behind > CATCH_UP_NOTICE_TICKS) lines.push(`Catching up… ${Math.ceil(behind / 20)}s behind`);
     if (this.desyncTick >= 0) lines.push(`Out of sync with the server since tick ${this.desyncTick}. Reload to rejoin.`);
-    const away = this.players.filter((p, i) => !p.ai && !this.connected[i] && !this.world.players[i]?.defeated).map((p) => p.name);
-    if (away.length) lines.push(`${away.join(', ')} ${away.length > 1 ? 'are' : 'is'} disconnected — the game continues`);
     const text = lines.join('\n');
     if (this.statusEl.textContent !== text) this.statusEl.textContent = text;
     this.statusEl.hidden = !text;

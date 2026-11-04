@@ -138,7 +138,7 @@ describe('game server', () => {
 
     const mine = [...a.world!.entities.values()].filter((e) => e.owner === 0 && e.kind === 'unit');
     a.net.send(0, { t: 'move', ids: mine.map((e) => e.id), x: 20, y: 20 });
-    a.net.send(0, { t: 'build', item: 'power' });
+    a.net.send(0, { t: 'place', item: 'power', x: 1, y: 1 });
     await until(() => room['pending'].length === 2);
     await runTicks(room, 450, a, b);
 
@@ -443,7 +443,7 @@ describe('spectators', () => {
 
     const alices = [...w.world!.entities.values()].filter((e) => e.owner === 0 && e.kind === 'unit');
     w.net.send(-1, { t: 'move', ids: alices.map((e) => e.id), x: 30, y: 30 });
-    w.net.send(-1, { t: 'build', item: 'power' });
+    w.net.send(-1, { t: 'place', item: 'power', x: 1, y: 1 });
     await new Promise((r) => setTimeout(r, 50));
     expect(room['pending']).toEqual([]);
     await runTicks(room, 100, a, b, w);
@@ -478,7 +478,7 @@ describe('spectators', () => {
     expect(a.info!.players.map((p) => p.ai)).toEqual([true, true]);
     const room = server.rooms.get(a.net.code)!;
     // The host's commands go nowhere.
-    a.net.send(-1, { t: 'build', item: 'power' });
+    a.net.send(-1, { t: 'place', item: 'power', x: 1, y: 1 });
     await runTicks(room, 200, a);
     expect(room['log'].every(([, cmds]) => cmds.every((c) => c.player >= 0 && c.player < 2))).toBe(true);
     expect(stateHash(a.world!)).toBe(room.serverHash);
