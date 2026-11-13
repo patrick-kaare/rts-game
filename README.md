@@ -20,6 +20,8 @@ npm run build
 - **Spectating**: **Watch** (next to Join, with the same code or invite link) watches a game without taking a slot, in the lobby or after the match has started; up to 20 people can watch. The host can also press **Spectate** on their own slot to watch instead of play, which works offline too for an AI-only match. Spectators see the whole map with no fog, or switch to one player's view (their fog, credits, power and build queues, read-only) with the **View** picker, by clicking a player in the list, or with **0** (whole map) and **1–9**. In the whole map view the player list shows everyone's credits and power.
 - **Chat**: online lobbies have a chat panel next to the slots, and the chat carries on in the match. Players on a team can also send to their allies only (the All/Allies button, or Tab in the input). Spectators see every line, allies-only ones included, but what they send once the match has started only reaches other spectators. The server keeps the last 50 lines, so a player who rejoins sees them again.
 
+- **End-of-match stats**: when the game ends, a table shows every player's units built, lost and killed, buildings built, lost and destroyed, credits harvested, and the match length. Surrendering and cancelled builds don't count as losses.
+
 There are no accounts. Each browser keeps a rejoin token for its seat, so closing the tab and opening the link again puts you back in the match. While a player is away the match keeps going: their base sits idle and can be attacked, and when they return their client replays the match log to catch up. The server's clock only stops when no human is connected at all. Rooms are deleted after 30 minutes with nobody connected, or 5 minutes after the match ends.
 
 ## Terrain

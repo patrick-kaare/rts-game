@@ -110,7 +110,9 @@ export function updateHarvester(world: World, e: Entity): void {
       const gems = Math.min(amount, e.gemCargo);
       e.cargo -= amount;
       e.gemCargo -= gems;
-      p.credits += Math.floor(((amount + gems * (GEM_VALUE - 1)) * DIFFICULTY[p.difficulty].income) / 100);
+      const income = Math.floor(((amount + gems * (GEM_VALUE - 1)) * DIFFICULTY[p.difficulty].income) / 100);
+      p.credits += income;
+      p.stats.creditsHarvested += income;
       if (e.cargo === 0) o.state = 'seek';
       return;
     }

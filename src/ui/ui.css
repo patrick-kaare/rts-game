@@ -278,6 +278,53 @@ body {
   background: transparent;
 }
 
+/* End-of-match stats table in the game-over overlay. */
+.overlay-box:has(.match-stats) {
+  max-width: 95vw;
+  max-height: 95vh;
+  overflow: auto;
+  padding: 24px 32px;
+}
+
+.match-stats {
+  margin-bottom: 16px;
+}
+
+.match-stats p {
+  margin-bottom: 8px;
+}
+
+.match-stats table {
+  border-collapse: collapse;
+  margin: 0 auto;
+  font-size: 13px;
+}
+
+.match-stats th,
+.match-stats td {
+  padding: 4px 10px;
+  text-align: right;
+}
+
+.match-stats th:first-child,
+.match-stats td:first-child {
+  text-align: left;
+}
+
+.match-stats th {
+  color: var(--muted);
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+}
+
+.match-stats tr.me td {
+  font-weight: 700;
+}
+
+.match-stats tr.defeated td:first-child {
+  text-decoration: line-through;
+}
+
 /* Online status banner (catching up, disconnected players, desync). */
 #status {
   position: absolute;

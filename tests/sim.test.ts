@@ -1224,3 +1224,48 @@ describe('per-building queues', () => {
     expect(w.players[0].credits).toBeGreaterThan(credits);
   });
 });
+
+describe('match stats', () => {
+  it('counts kills and losses for both sides', () => {
+    const w = flatWorld();
+    addBuilding(w, 0, 'cy', 1, 1);
+    addUnit(w, 0, 'tank', 20 * TILE, 20 * TILE);
+    addUnit(w, 1, 'rifleman', 23 * TILE, 20 * TILE);
+    for (let i = 0; i < 400; i++) stepWorld(w);
+    expect(w.players[0].stats.unitsKilled).toBe(1);
+    expect(w.players[1].stats.unitsLost).toBe(1);
+    expect(w.players[0].stats.unitsLost).toBe(0);
+  });
+
+  it('counts destroyed buildings', () => {
+    const w = flatWorld();
+    addBuilding(w, 0, 'cy', 1, 1);
+    addUnit(w, 0, 'tank', 20 * TILE, 20 * TILE);
+    addBuilding(w, 1, 'power', 24, 19);
+    for (let i = 0; i < 1500; i++) stepWorld(w);
+    expect(w.players[0].stats.buildingsDestroyed).toBe(1);
+    expect(w.players[1].stats.buildingsLost).toBe(1);
+  });
+
+  it('counts finished buildings only, and surrender is not a loss', () => {
+    const w = flatWorld();
+    addBuilding(w, 0, 'cy', 5, 5);
+    applyCommand(w, 0, { t: 'place', item: 'power', x: 9, y: 5 });
+    expect(w.players[0].stats.buildingsBuilt).toBe(0);
+    for (let i = 0; i < 300; i++) stepWorld(w);
+    expect(w.players[0].stats.buildingsBuilt).toBe(1);
+    applyCommand(w, 0, { t: 'surrender' });
+    expect(w.players[0].stats.buildingsLost).toBe(0);
+  });
+
+  it('counts harvested credits', () => {
+    const w = flatWorld();
+    addBuilding(w, 0, 'cy', 5, 5);
+    addBuilding(w, 0, 'power', 9, 5);
+    for (let y = 15; y < 18; y++) for (let x = 5; x < 8; x++) w.ore[y * w.w + x] = 400;
+    applyCommand(w, 0, { t: 'place', item: 'refinery', x: 5, y: 9 });
+    for (let i = 0; i < 1700; i++) stepWorld(w);
+    expect(w.players[0].stats.unitsBuilt).toBe(1); // the free harvester
+    expect(w.players[0].stats.creditsHarvested).toBeGreaterThan(400);
+  });
+});

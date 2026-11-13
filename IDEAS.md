@@ -3,10 +3,8 @@
 Ordered roughly by how much each would improve play compared to the work involved.
 
 ## Controls
-- **Control groups**: Ctrl+1–9 to save a selection, 1–9 to recall it.
-- **Hotkeys**: S to stop, attack-move (A then click), and hotkeys for the build menu.
+- **Hotkeys**: S to stop, attack-move (A then click), and hotkeys for the build menu. The `stop` and `attackMove` commands already exist in the sim (the AI uses them); only the player input is missing.
 - **Edge scrolling and middle-mouse drag**.
-- **Rally points**: right-click with a barracks or factory selected so new units go to that spot.
 - **Waypoints**: Shift plus right-click to queue several moves.
 
 ## Economy and base building
@@ -25,7 +23,6 @@ Ordered roughly by how much each would improve play compared to the work involve
 - **Map presets or a map editor** in addition to the generated ring maps.
 
 ## AI
-- **Difficulty levels** (Easy, Normal, Hard), set by build speed and bonus income.
 - **AI personalities** such as rusher, turtle and economy-focused.
 
 ## Multiplayer
@@ -34,9 +31,8 @@ Ordered roughly by how much each would improve play compared to the work involve
 
 ## Polish
 - **Sound**: gunfire, explosions, unit responses, "construction complete" voice line.
-- **Under-attack sound** to go with the red minimap ping.
-- **End-of-match stats**: units built and lost, credits harvested, a timeline.
+- **Under-attack sound** to go with the red minimap ping (the ping exists, the sound doesn't).
 - **Game speed setting** and pause for offline matches.
 
 ## Suggested first batch
-Control groups, rally points, rocket infantry and AI difficulty levels.
+Sound, hotkeys with attack-move, and rocket infantry.

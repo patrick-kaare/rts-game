@@ -80,6 +80,15 @@ export function createWorld(
       defeated: false,
       team: teams[p] ? teams[p] : SOLO_TEAM + p,
       difficulty: difficulties[p] ?? 'normal',
+      stats: {
+        unitsBuilt: 0,
+        unitsLost: 0,
+        unitsKilled: 0,
+        buildingsBuilt: 0,
+        buildingsLost: 0,
+        buildingsDestroyed: 0,
+        creditsHarvested: 0,
+      },
       startX: start.x,
       startY: start.y,
     };

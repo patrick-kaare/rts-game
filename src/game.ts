@@ -288,7 +288,7 @@ export class Game {
       const draw = world.winner >= world.players.length;
       const won = !draw && me >= 0 && areAllies(world, world.winner, me);
       const title = me < 0 ? 'Match over' : draw ? 'Draw' : won ? 'Victory' : 'Defeat';
-      this.showOverlay(title, draw ? 'Nobody survived.' : this.winnerText(won), this.endButtons());
+      this.showOverlay(title, draw ? 'Nobody survived.' : this.winnerText(won), this.endButtons(), this.statsTable());
     } else if (world.winner < 0 && !this.shownDefeat && !this.spectator && world.players[this.state.localPlayer].defeated) {
       // Knocked out while others play on: let the player watch or leave.
       this.shownDefeat = true;
@@ -350,7 +350,37 @@ export class Game {
     ];
   }
 
-  private showOverlay(title: string | null, text: string, buttons: OverlayButton[] = []) {
+  /** End-of-match summary: one row per player, grouped by team. */
+  private statsTable(): HTMLElement {
+    const world = this.world;
+    const seconds = Math.floor(world.tick / 20);
+    const wrap = document.createElement('div');
+    wrap.className = 'match-stats';
+    const caption = document.createElement('p');
+    caption.textContent = `Match length ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+    const table = document.createElement('table');
+    const head = table.createTHead().insertRow();
+    for (const label of ['Player', 'Units built', 'Units lost', 'Units killed', 'Buildings built', 'Buildings lost', 'Buildings destroyed', 'Harvested']) {
+      const th = document.createElement('th');
+      th.textContent = label;
+      head.append(th);
+    }
+    const body = table.createTBody();
+    const rows = [...world.players].sort((a, b) => a.team - b.team || a.id - b.id);
+    for (const p of rows) {
+      const s = p.stats;
+      const tr = body.insertRow();
+      if (p.id === this.seat) tr.className = 'me';
+      if (p.defeated) tr.classList.add('defeated');
+      const name = this.players[p.id]?.name ?? `Player ${p.id + 1}`;
+      const cells = [name, s.unitsBuilt, s.unitsLost, s.unitsKilled, s.buildingsBuilt, s.buildingsLost, s.buildingsDestroyed, `$${s.creditsHarvested}`];
+      for (const c of cells) tr.insertCell().textContent = String(c);
+    }
+    wrap.append(caption, table);
+    return wrap;
+  }
+
+  private showOverlay(title: string | null, text: string, buttons: OverlayButton[] = [], content?: HTMLElement) {
     const el = this.overlayEl;
     if (!title) {
       el.hidden = true;
@@ -365,6 +395,7 @@ export class Game {
     const p = document.createElement('p');
     p.textContent = text;
     box.append(h, p);
+    if (content) box.append(content);
     const row = document.createElement('div');
     row.className = 'overlay-buttons';
     for (const b of buttons) {

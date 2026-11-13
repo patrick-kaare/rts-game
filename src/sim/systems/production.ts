@@ -103,6 +103,7 @@ export function spawnUnit(world: World, owner: number, type: UnitType, producer:
   const x = (tile % world.w) * TILE + TILE / 2;
   const y = Math.floor(tile / world.w) * TILE + TILE / 2;
   const u = addUnit(world, owner, type, x, y);
+  world.players[owner].stats.unitsBuilt++;
   if (type === 'harvester') startHarvesting(u);
   else if (producer.rallyX >= 0) {
     const rx = producer.rallyX * TILE + TILE / 2;

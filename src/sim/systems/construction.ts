@@ -87,6 +87,7 @@ export function updateConstruction(world: World): void {
     e.build = next;
     if (next < total) continue;
     e.build = -1;
+    owner.stats.buildingsBuilt++;
     if (e.type === 'refinery') spawnUnit(world, e.owner, 'harvester', e);
   }
 }

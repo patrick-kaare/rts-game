@@ -85,6 +85,17 @@ export interface Queue {
   spent: number;
 }
 
+/** Running totals for the end-of-match summary. Derived from the sim, so every client counts the same. */
+export interface PlayerStats {
+  unitsBuilt: number;
+  unitsLost: number;
+  unitsKilled: number;
+  buildingsBuilt: number;
+  buildingsLost: number;
+  buildingsDestroyed: number;
+  creditsHarvested: number;
+}
+
 export interface Player {
   id: number;
   credits: number;
@@ -94,6 +105,7 @@ export interface Player {
   /** Players on the same team are allies. Players without a lobby team get a team of their own. */
   team: number;
   difficulty: Difficulty;
+  stats: PlayerStats;
   /** Top-left tile of the starting construction yard. */
   startX: number;
   startY: number;

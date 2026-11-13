@@ -121,11 +121,20 @@ export function fire(world: World, e: Entity, t: Entity, weapon: Weapon): void {
   t.hp -= dmg;
   e.cooldown = weapon.cooldown;
   world.events.push({ t: 'shot', weapon: weapon.kind, x0: e.x, y0: e.y, x1: t.x, y1: t.y, owner: t.owner });
-  if (t.hp <= 0) killEntity(world, t);
+  if (t.hp <= 0) killEntity(world, t, e);
 }
 
-export function killEntity(world: World, t: Entity): void {
+export function killEntity(world: World, t: Entity, killer?: Entity): void {
   removeEntity(world, t);
+  const lost = world.players[t.owner].stats;
+  const taken = killer ? world.players[killer.owner].stats : undefined;
+  if (t.kind === 'building') {
+    lost.buildingsLost++;
+    if (taken) taken.buildingsDestroyed++;
+  } else {
+    lost.unitsLost++;
+    if (taken) taken.unitsKilled++;
+  }
   world.events.push({
     t: 'death',
     x: t.x,
