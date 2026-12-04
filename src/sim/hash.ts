@@ -1,4 +1,4 @@
-import { DIFFICULTY_OPTIONS, FOG_OPTIONS, MAP_SIZE_OPTIONS, CONSTRUCTION_OPTIONS, ORE_OPTIONS, POWER_OPTIONS, START_UNITS_OPTIONS, TERRAIN_OPTIONS } from './rules';
+import { DIFFICULTY_OPTIONS, FOG_OPTIONS, HARVESTER_OPTIONS, SYMMETRY_OPTIONS, MAP_SIZE_OPTIONS, CONSTRUCTION_OPTIONS, ORE_OPTIONS, POWER_OPTIONS, START_UNITS_OPTIONS, TERRAIN_OPTIONS } from './rules';
 import type { World } from './types';
 
 /** FNV-1a over the authoritative sim state. Used for determinism tests and future desync checks. */
@@ -20,10 +20,14 @@ export function stateHash(world: World): number {
   mix(POWER_OPTIONS.indexOf(world.rules.power));
   mix(ORE_OPTIONS.indexOf(world.rules.ore));
   mix(CONSTRUCTION_OPTIONS.indexOf(world.rules.construction));
+  mix(HARVESTER_OPTIONS.indexOf(world.rules.harvesters));
+  mix(SYMMETRY_OPTIONS.indexOf(world.rules.symmetry));
   for (const p of world.players) {
     mix(p.credits);
     mix(p.team);
     mix(DIFFICULTY_OPTIONS.indexOf(p.difficulty));
+    mix(p.handicap);
+    mix(p.defeated ? 1 : 0);
   }
   for (const e of world.entities.values()) {
     mix(e.id);

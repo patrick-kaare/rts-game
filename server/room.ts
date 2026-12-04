@@ -21,7 +21,7 @@ import {
   type TickBundle,
 } from '../src/net/protocol';
 import { applyCommand } from '../src/sim/commands';
-import { DEFAULT_RULES, cleanRules, isDifficulty, isValidRules, type Difficulty, type GameRules } from '../src/sim/rules';
+import { DEFAULT_RULES, cleanRules, isDifficulty, isHandicap, isValidRules, type Difficulty, type GameRules } from '../src/sim/rules';
 import { stateHash } from '../src/sim/hash';
 import { stepWorld } from '../src/sim/step';
 import { TICK_MS, type Command, type PlayerCommand, type World } from '../src/sim/types';
@@ -41,6 +41,9 @@ interface Seat {
   socket: WebSocket | null;
   team: number;
   difficulty: Difficulty;
+  handicap: number;
+  /** Humans: agrees to the current rules. */
+  ready: boolean;
   /** Only on the host's seat: watch the match instead of playing. */
   spectate: boolean;
   /** When this seat's recent chat lines were sent, for the rate limit. */
@@ -97,18 +100,20 @@ export class Room {
     teams: unknown = [],
     difficulties: unknown = [],
     spectate: unknown = false,
+    handicaps: unknown = [],
   ) {
     this.rules = isValidRules(rules) ? cleanRules(rules) : { ...DEFAULT_RULES };
     // Setups for slots 1 and up; slot 0 is the creator's.
     const setup = Array.isArray(slots) && slots.length === SLOT_COUNT - 1 && slots.every(isSlotSetting) ? slots : null;
     for (let i = 0; i < SLOT_COUNT; i++) {
       const kind = i === 0 ? 'open' : (setup?.[i - 1] ?? (i === 1 ? 'ai' : 'open'));
-      this.seats.push({ kind, name: '', token: '', socket: null, team: 0, difficulty: 'normal', spectate: false, chatTimes: [] });
+      this.seats.push({ kind, name: '', token: '', socket: null, team: 0, difficulty: 'normal', handicap: 100, ready: false, spectate: false, chatTimes: [] });
     }
     if (Array.isArray(teams) && teams.length === SLOT_COUNT && teams.every(isTeam)) teams.forEach((t, i) => (this.seats[i].team = t));
     if (Array.isArray(difficulties) && difficulties.length === SLOT_COUNT && difficulties.every(isDifficulty)) {
       difficulties.forEach((d, i) => (this.seats[i].difficulty = d));
     }
+    if (Array.isArray(handicaps) && handicaps.length === SLOT_COUNT && handicaps.every(isHandicap)) handicaps.forEach((h, i) => (this.seats[i].handicap = h));
     this.seats[0].spectate = spectate === true;
   }
 
@@ -121,6 +126,7 @@ export class Room {
     seat.kind = 'human';
     seat.name = cleanName(name, slot);
     seat.token = randomUUID();
+    seat.ready = false;
     this.attach(slot, socket);
     return slot;
   }
@@ -180,8 +186,11 @@ export class Room {
   detach(socket: WebSocket) {
     const slot = this.seats.findIndex((s) => s.socket === socket);
     const watcher = this.watcherOf(socket);
-    if (slot >= 0) this.seats[slot].socket = null;
-    else if (watcher) watcher.socket = null;
+    if (slot >= 0) {
+      this.seats[slot].socket = null;
+      // Someone who drops out of the lobby has to say they're ready again.
+      if (this.phase === 'lobby') this.seats[slot].ready = false;
+    } else if (watcher) watcher.socket = null;
     else return;
     if (!this.anyoneConnected() && !this.idleSince) this.idleSince = Date.now();
     if (this.phase === 'lobby') this.broadcastLobby();
@@ -207,7 +216,7 @@ export class Room {
       if (kind !== 'open') return;
       seat.socket?.close(4001, 'Removed by the host.');
     }
-    this.seats[index] = { kind, name: '', token: '', socket: null, team: seat.team, difficulty: seat.difficulty, spectate: false, chatTimes: [] };
+    this.seats[index] = { kind, name: '', token: '', socket: null, team: seat.team, difficulty: seat.difficulty, handicap: seat.handicap, ready: false, spectate: false, chatTimes: [] };
     this.broadcastLobby();
   }
 
@@ -230,10 +239,32 @@ export class Room {
     this.broadcastLobby();
   }
 
-  /** Host changes the match rules. */
+  /** Host changes a slot's handicap. The player has to say they're ready again. */
+  setHandicap(from: number, index: unknown, handicap: unknown) {
+    if (from !== 0 || this.phase !== 'lobby' || !isHandicap(handicap)) return;
+    if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= SLOT_COUNT) return;
+    if (this.seats[index].handicap === handicap) return;
+    this.seats[index].handicap = handicap;
+    this.seats[index].ready = false;
+    this.broadcastLobby();
+  }
+
+  /** A player agrees to the current setup, or takes it back. */
+  setReady(from: number, on: unknown) {
+    if (this.phase !== 'lobby' || typeof on !== 'boolean') return;
+    const seat = this.seats[from];
+    if (!seat || seat.kind !== 'human' || seat.ready === on) return;
+    seat.ready = on;
+    this.broadcastLobby();
+  }
+
+  /** Host changes the match rules. Everyone else has to agree to the new ones. */
   setRules(from: number, rules: unknown) {
     if (from !== 0 || this.phase !== 'lobby' || !isValidRules(rules)) return;
-    this.rules = cleanRules(rules);
+    const clean = cleanRules(rules);
+    if (JSON.stringify(clean) === JSON.stringify(this.rules)) return;
+    this.rules = clean;
+    for (const s of this.seats) s.ready = false;
     this.broadcastLobby();
   }
 
@@ -250,10 +281,13 @@ export class Room {
     const taken = this.seats.map((s, i) => [s, i] as const).filter(([s]) => (s.kind === 'human' && !s.spectate) || s.kind === 'ai');
     if (taken.length < 2) return 'You need at least two players.';
     if (sideCount(taken.map(([s]) => s.team)) < 2) return 'Everyone is on the same team.';
+    const waiting = taken.filter(([s, i]) => s.kind === 'human' && i !== 0 && !s.ready).map(([s]) => s.name);
+    if (waiting.length) return `Waiting for ${waiting.join(', ')} to be ready.`;
+    this.seed = this.rules.seed || this.seed;
     this.players = taken.map(([, i]) => i);
     this.matchPlayers = taken.map(([s, i]) => {
       const ai = s.kind === 'ai';
-      return { name: ai ? `AI ${i + 1}` : s.name, ai, team: s.team, difficulty: ai ? s.difficulty : 'normal' };
+      return { name: ai ? `AI ${i + 1}` : s.name, ai, team: s.team, difficulty: ai ? s.difficulty : 'normal', handicap: s.handicap };
     });
     this.world = createWorld(
       this.seed,
@@ -261,6 +295,7 @@ export class Room {
       this.rules,
       this.matchPlayers.map((p) => p.team),
       this.matchPlayers.map((p) => p.difficulty),
+      this.matchPlayers.map((p) => p.handicap),
     );
     const transport: CommandTransport = {
       send: (player, cmd) => this.pending.push({ player, cmd: structuredClone(cmd) }),
@@ -424,6 +459,9 @@ export class Room {
       team: s.team,
       difficulty: s.difficulty,
       spectator: s.spectate,
+      handicap: s.handicap,
+      // The host starts the game and AIs have nothing to agree to, so only the other humans are asked.
+      ready: s.kind === 'human' && s !== this.seats[0] ? s.ready : true,
     }));
     const spectators = this.watchers.filter((w) => w.socket).map((w) => w.name);
     this.broadcast({ t: 'lobby', slots, rules: this.rules, spectators });

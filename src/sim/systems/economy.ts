@@ -14,11 +14,46 @@ import { bfsFind } from '../pathfinding';
 import { randInt } from '../rng';
 import { DIFFICULTY, oreRegrows } from '../rules';
 import { TILE, type Entity, type Order, type World } from '../types';
-import { distSqToEntity, tileOf } from '../world';
+import { areAllies, distSqToEntity, tileOf, weaponOf } from '../world';
 import { clearPath, followPath, isMoving, setPath } from './movement';
 import { powerEfficiency } from './production';
 
 type HarvestOrder = Extract<Order, { t: 'harvest' }>;
+
+/** Smart harvesters: how far from an enemy unit they start to worry, in tiles. Defenses count from their weapon range plus this margin. */
+const ALERT_TILES = 7;
+const DEFENSE_MARGIN_TILES = 2;
+/** Smart harvesters: after a scare they wait this long at the refinery before going back out. */
+const FLEE_WAIT = 60;
+/** How often (in ticks) smart harvesters look around. */
+const LOOK_EVERY = 5;
+
+interface Danger {
+  x: number;
+  y: number;
+  r2: number;
+}
+
+/** Armed enemy units and defenses that `owner`'s team can see right now. Anything hiding in fog or forest is not on the list. */
+function dangersFor(world: World, owner: number): Danger[] {
+  const seen = world.visible[owner];
+  const out: Danger[] = [];
+  for (const d of world.entities.values()) {
+    if (d.build >= 0 || areAllies(world, d.owner, owner)) continue;
+    const weapon = weaponOf(d);
+    if (!weapon || !seen[tileOf(world, d.x, d.y)]) continue;
+    const r = d.kind === 'building' ? weapon.range + DEFENSE_MARGIN_TILES * TILE : ALERT_TILES * TILE;
+    out.push({ x: d.x, y: d.y, r2: r * r });
+  }
+  return out;
+}
+
+const inDanger = (list: Danger[], x: number, y: number) => list.some((d) => (d.x - x) ** 2 + (d.y - y) ** 2 <= d.r2);
+
+/** Whether a visible armed enemy is close enough to worry a harvester. Shown to the player as a warning mark, whatever the harvester rule. */
+export function harvesterThreatened(world: World, e: Entity): boolean {
+  return inDanger(dangersFor(world, e.owner), e.x, e.y);
+}
 
 export function startHarvesting(e: Entity, tx = -1, ty = -1): void {
   e.order = { t: 'harvest', state: 'seek', tx, ty, refinery: 0 };
@@ -27,10 +62,28 @@ export function startHarvesting(e: Entity, tx = -1, ty = -1): void {
 
 export function updateHarvester(world: World, e: Entity): void {
   const o = e.order as HarvestOrder;
+  const smart = world.rules.harvesters === 'smart';
+  // Smart harvesters pull back to the refinery when an enemy they can see gets close, carrying whatever they have.
+  if (smart && (o.state === 'seek' || o.state === 'toOre' || o.state === 'mining') && (world.tick + e.id) % LOOK_EVERY === 0) {
+    if (harvesterThreatened(world, e)) {
+      o.state = 'flee';
+      o.until = world.tick + FLEE_WAIT;
+      clearPath(e);
+      return;
+    }
+  }
   switch (o.state) {
     case 'seek': {
-      const ore = findOre(world, e, o);
+      const danger = smart ? dangersFor(world, e.owner) : [];
+      const ore = findOre(world, e, o, danger);
       if (ore < 0) {
+        // Ore left, but all of it near enemies: wait it out at the refinery.
+        if (danger.length && bfsFind(world, tileOf(world, e.x, e.y), (i) => world.ore[i] > 0) >= 0) {
+          o.state = 'flee';
+          o.until = world.tick + FLEE_WAIT;
+          clearPath(e);
+          return;
+        }
         if (e.cargo > 0) o.state = 'toRefinery';
         else e.order = { t: 'idle' }; // Nothing left to mine.
         return;
@@ -93,6 +146,33 @@ export function updateHarvester(world: World, e: Entity): void {
       followPath(world, e);
       return;
     }
+    case 'flee': {
+      let ref = o.refinery ? world.entities.get(o.refinery) : undefined;
+      if (!ref || ref.owner !== e.owner || ref.type !== 'refinery') {
+        ref = nearestRefinery(world, e);
+        if (!ref) {
+          clearPath(e);
+          return;
+        }
+        o.refinery = ref.id;
+        clearPath(e);
+      }
+      const near = distSqToEntity(e.x, e.y, ref) <= (TILE * 1.6) ** 2;
+      if (near && !isMoving(e)) {
+        if (e.cargo > 0) o.state = 'unloading';
+        else {
+          if ((world.tick + e.id) % LOOK_EVERY === 0 && harvesterThreatened(world, e)) o.until = world.tick + FLEE_WAIT;
+          if (world.tick >= (o.until ?? 0)) o.state = 'seek';
+        }
+        return;
+      }
+      if (!isMoving(e) && world.tick >= e.repathAt) {
+        setPath(world, e, (ref.tx + 1) * TILE + TILE / 2, (ref.ty + ref.h) * TILE + TILE / 2);
+        e.repathAt = world.tick + 20;
+      }
+      followPath(world, e);
+      return;
+    }
     case 'unloading': {
       const ref = world.entities.get(o.refinery);
       if (!ref) {
@@ -110,7 +190,8 @@ export function updateHarvester(world: World, e: Entity): void {
       const gems = Math.min(amount, e.gemCargo);
       e.cargo -= amount;
       e.gemCargo -= gems;
-      const income = Math.floor(((amount + gems * (GEM_VALUE - 1)) * DIFFICULTY[p.difficulty].income) / 100);
+      const pct = Math.floor((DIFFICULTY[p.difficulty].income * p.handicap) / 100);
+      const income = Math.floor(((amount + gems * (GEM_VALUE - 1)) * pct) / 100);
       p.credits += income;
       p.stats.creditsHarvested += income;
       if (e.cargo === 0) o.state = 'seek';
@@ -134,7 +215,7 @@ function nearestRefinery(world: World, e: Entity): Entity | undefined {
 }
 
 /** Nearest ore tile, preferring the last field we worked and avoiding tiles claimed by other harvesters. */
-function findOre(world: World, e: Entity, o: HarvestOrder): number {
+function findOre(world: World, e: Entity, o: HarvestOrder, danger: Danger[]): number {
   const claimed = new Set<number>();
   for (const h of world.entities.values()) {
     if (h === e || h.order.t !== 'harvest') continue;
@@ -146,11 +227,12 @@ function findOre(world: World, e: Entity, o: HarvestOrder): number {
     const pref = o.ty * world.w + o.tx;
     if (!world.blocked[pref]) origin = pref;
   }
-  const accept = (i: number) => world.ore[i] > 0 && !claimed.has(i);
+  const safe = (i: number) => danger.length === 0 || !inDanger(danger, (i % world.w) * TILE + TILE / 2, Math.floor(i / world.w) * TILE + TILE / 2);
+  const accept = (i: number) => world.ore[i] > 0 && !claimed.has(i) && safe(i);
   const found = bfsFind(world, origin, accept);
   if (found >= 0) return found;
   // Everything nearby is claimed; share a tile rather than idle.
-  return bfsFind(world, origin, (i) => world.ore[i] > 0);
+  return bfsFind(world, origin, (i) => world.ore[i] > 0 && safe(i));
 }
 
 /**

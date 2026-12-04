@@ -45,8 +45,8 @@ export class NetTransport implements CommandTransport {
 
   constructor(private url: string) {}
 
-  create(name: string, rules: GameRules, slots: SlotSetting[], teams: number[], difficulties: Difficulty[], spectate = false) {
-    this.open({ t: 'create', name, rules, slots, teams, difficulties, spectate });
+  create(name: string, rules: GameRules, slots: SlotSetting[], teams: number[], difficulties: Difficulty[], handicaps: number[] = [], spectate = false) {
+    this.open({ t: 'create', name, rules, slots, teams, difficulties, handicaps, spectate });
   }
 
   join(code: string, name: string) {
@@ -73,6 +73,15 @@ export class NetTransport implements CommandTransport {
 
   setDifficulty(index: number, difficulty: Difficulty) {
     this.post({ t: 'difficulty', index, difficulty });
+  }
+
+  setHandicap(index: number, handicap: number) {
+    this.post({ t: 'handicap', index, handicap });
+  }
+
+  /** Agree (or stop agreeing) to the current rules; the host can start once everyone is ready. */
+  setReady(on: boolean) {
+    this.post({ t: 'ready', on });
   }
 
   setRules(rules: GameRules) {

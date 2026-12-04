@@ -2,7 +2,7 @@ import type { Game } from '../game';
 import { TEAM } from '../render/palette';
 import { MAX_WALL_LINE } from '../sim/data/buildings';
 import { BUILD_MENU, PRODUCER, isBuildingType, itemBuildTicks, itemCost, itemName, itemPrereq, itemProgressTotal, queueKindOf } from '../sim/data/items';
-import { canBuild, isLowPower, powerEfficiency } from '../sim/systems/production';
+import { canBuild, isPowerShort, powerEfficiency } from '../sim/systems/production';
 import type { Entity, ItemType, QueueKind, World } from '../sim/types';
 import { buildingDef, hasBuilding, ownsBuilding, unitDef } from '../sim/world';
 import { confirmDialog } from './confirm';
@@ -34,6 +34,9 @@ export class Sidebar {
   private buttons: ItemButton[] = [];
   private info: HTMLDivElement;
   private playerList: HTMLDivElement;
+  /** Players on a team: send credits or the selected units to a living ally. */
+  private allies: HTMLDivElement;
+  private allyKey = '';
   private stats: HTMLDivElement;
   private sections = new Map<SectionKind, HTMLDivElement>();
   private giveUp: HTMLButtonElement;
@@ -74,6 +77,17 @@ export class Sidebar {
       if (row && game.spectator) game.setView(Number(row.dataset.player));
     });
     el.append(this.playerList);
+
+    this.allies = div('allies');
+    this.allies.hidden = true;
+    this.allies.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-to]');
+      if (!btn || btn.disabled || game.spectator) return;
+      const to = Number(btn.dataset.to);
+      if (btn.dataset.credits) game.send({ t: 'giveCredits', to, amount: Number(btn.dataset.credits) });
+      else game.send({ t: 'giveUnits', ids: [...game.state.selection].filter((id) => game.world.entities.get(id)?.kind === 'unit'), to });
+    });
+    el.append(this.allies);
 
     for (const kind of Object.keys(BUILD_MENU) as SectionKind[]) {
       const section = div('section');
@@ -226,6 +240,7 @@ export class Sidebar {
     const me = this.game.state.view;
     this.updateInfo();
     this.updatePlayers();
+    this.updateAllies();
     this.minimap.draw();
     // Spectators' whole map view: no one player's credits or build menu.
     if (me < 0) return;
@@ -234,7 +249,7 @@ export class Sidebar {
     const total = Math.max(p.powerProduced, p.powerUsed, 1);
     this.powerBar.style.width = `${(p.powerUsed / total) * 100}%`;
     this.powerBar.classList.toggle('low', p.powerUsed > p.powerProduced);
-    const low = isLowPower(p) ? (world.rules.power === 'full' ? ` — LOW (${powerEfficiency(world, p)}%)` : ' — LOW') : '';
+    const low = isPowerShort(world, p) ? (world.rules.power === 'full' ? ` — LOW (${powerEfficiency(world, p)}%)` : ' — LOW') : '';
     this.powerText.textContent = `Power ${p.powerUsed} / ${p.powerProduced}${low}`;
 
     this.updateSections(me);
@@ -318,7 +333,7 @@ export class Sidebar {
         const info = players[i];
         let status = p.defeated ? 'out' : info?.ai ? 'AI' : connected[i] === false ? 'away' : '';
         if (economy && !p.defeated) status = `$${p.credits} · ⚡${p.powerUsed}/${p.powerProduced}${status ? ` · ${status}` : ''}`;
-        const cls = ['player', p.defeated ? 'defeated' : '', i === me ? 'me' : '', economy && isLowPower(p) ? 'low' : ''].filter(Boolean).join(' ');
+        const cls = ['player', p.defeated ? 'defeated' : '', i === me ? 'me' : '', economy && isPowerShort(world, p) ? 'low' : ''].filter(Boolean).join(' ');
         const lobbyTeam = info?.team ?? 0;
         const yours = me >= 0 && p.team === world.players[me].team ? (this.game.spectator ? ' (viewing)' : ' (yours)') : '';
         let header = lobbyTeam && p.team !== lastTeam ? `<div class="team-header">Team ${lobbyTeam}${yours}</div>` : '';
@@ -333,6 +348,38 @@ export class Sidebar {
     if (this.playerList.innerHTML !== html) this.playerList.innerHTML = html;
   }
 
+  /** Allies you can send credits or units to. Rebuilt only when the set of allies changes; button states are refreshed every time. */
+  private updateAllies() {
+    const { world, players } = this.game;
+    const me = this.game.state.localPlayer;
+    const allies = me < 0 ? [] : world.players.filter((p) => p.id !== me && !p.defeated && p.team === world.players[me].team);
+    this.allies.hidden = allies.length === 0;
+    if (allies.length === 0) {
+      this.allyKey = '';
+      return;
+    }
+    const key = allies.map((p) => p.id).join(',');
+    if (key !== this.allyKey) {
+      this.allyKey = key;
+      this.allies.innerHTML =
+        '<h3>Allies</h3>' +
+        allies
+          .map((p) => {
+            const name = escapeHtml(players[p.id]?.name ?? `Player ${p.id + 1}`);
+            return `<div class="ally"><i style="background:${TEAM[p.id].css}"></i><span>${name}</span>` +
+              `<button data-to="${p.id}" data-credits="250" title="Send $250 to ${name}">$250</button>` +
+              `<button data-to="${p.id}" data-credits="1000" title="Send $1000 to ${name}">$1000</button>` +
+              `<button data-to="${p.id}" data-units="1" title="Hand the selected units over to ${name}">Units</button></div>`;
+          })
+          .join('');
+    }
+    const credits = world.players[me].credits;
+    const units = [...this.game.state.selection].some((id) => world.entities.get(id)?.kind === 'unit' && world.entities.get(id)?.owner === me);
+    for (const b of this.allies.querySelectorAll<HTMLButtonElement>('button')) {
+      b.disabled = b.dataset.credits ? credits < Number(b.dataset.credits) : !units;
+    }
+  }
+
   private updateInfo() {
     const world = this.game.world;
     const sel = [...this.game.state.selection].map((id) => world.entities.get(id)).filter((e) => !!e);
@@ -344,7 +391,7 @@ export class Sidebar {
       const e = sel[0];
       const name = e.kind === 'building' ? buildingDef(e).name : unitDef(e).name;
       let extra = e.type === 'harvester' ? ` · cargo ${e.cargo}${e.gemCargo ? ` (gems ${e.gemCargo})` : ''}` : '';
-      if (e.kind === 'building' && buildingDef(e).category === 'defense' && isLowPower(world.players[e.owner])) extra = ' · offline (low power)';
+      if (e.kind === 'building' && buildingDef(e).category === 'defense' && isPowerShort(world, world.players[e.owner])) extra = ' · offline (low power)';
       this.info.textContent = `${name} — ${e.hp}/${e.maxHp} HP${extra}`;
       return;
     }

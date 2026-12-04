@@ -13,16 +13,33 @@ npm run build
 ## Starting a game
 **New game** opens a lobby with 10 slots and the match rules. Set each slot to AI, Closed or Open, then press **Start**.
 
-- **Rules**: starting credits, fog of war (fog, map revealed, or no fog), map size (Auto picks one from the player count; sizes too small for the players are bumped up), terrain (see below), ore (see Ore below), starting units and how harsh low power is (see Low power below). The host's last choice is remembered.
+- **Rules**: map (preset, seed and symmetry, see Maps below), starting credits, fog of war (fog, map revealed, or no fog), map size (Auto picks one from the player count; sizes too small for the players are bumped up), terrain (see below), ore (see Ore below), starting units and how harsh low power is (see Low power below) and how harvesters behave (see Harvesters below). The host's last choice is remembered.
 - **Teams**: each player or AI can be put on Team 1–5, or left with no team to play alone. The host can set every team; anyone else can change only their own. Teams are fixed once the match starts. Allies share vision, can't attack each other, and can build next to each other's buildings. A player is out once they have no buildings left, and the match ends when everyone still in it is on the same team. Start positions follow the slot order, so allies don't necessarily start next to each other.
 - As long as every slot is AI or Closed, the game runs entirely in the browser and no server is needed.
 - Setting a slot to **Open** moves the lobby to the game server (run both `npm run dev` and `npm run server`). You get a 4-letter code and an invite link; others use **Join** with the code or open the link. Open slots nobody joined are left out when the game starts.
 - **Spectating**: **Watch** (next to Join, with the same code or invite link) watches a game without taking a slot, in the lobby or after the match has started; up to 20 people can watch. The host can also press **Spectate** on their own slot to watch instead of play, which works offline too for an AI-only match. Spectators see the whole map with no fog, or switch to one player's view (their fog, credits, power and build queues, read-only) with the **View** picker, by clicking a player in the list, or with **0** (whole map) and **1–9**. In the whole map view the player list shows everyone's credits and power.
+- **Ready check** (online): everyone except the host presses **Ready** to say they agree to the rules. The host can only start once they have, and changing the rules or a player's handicap, or dropping out of the lobby, takes the ready flags back.
+- **Handicap**: the host can give any player or AI -40% to +40% (in steps of 20) of starting credits, build speed and harvest income, on top of an AI's difficulty. **Auto teams** splits the players into two teams in slot order, or clears the teams.
+- **Sharing with allies**: players on a team get an **Allies** panel in the sidebar with buttons to send $250 or $1000 and to hand the selected units over. Online chat takes `/give <amount> <player>` and `/send <player>` (the selected units); a player is picked by the start of their name or their number. Credits and units only go to living allies. A handed-over unit loses its orders, and the receiver gets a line in the chat.
 - **Chat**: online lobbies have a chat panel next to the slots, and the chat carries on in the match. Players on a team can also send to their allies only (the All/Allies button, or Tab in the input). Spectators see every line, allies-only ones included, but what they send once the match has started only reaches other spectators. The server keeps the last 50 lines, so a player who rejoins sees them again.
 
 - **End-of-match stats**: when the game ends, a table shows every player's units built, lost and killed, buildings built, lost and destroyed, credits harvested, and the match length. Surrendering and cancelled builds don't count as losses.
 
 There are no accounts. Each browser keeps a rejoin token for its seat, so closing the tab and opening the link again puts you back in the match. While a player is away the match keeps going: their base sits idle and can be attacked, and when they return their client replays the match log to catch up. The server's clock only stops when no human is connected at all. Rooms are deleted after 30 minutes with nobody connected, or 5 minutes after the match ends.
+
+## Maps
+The lobby's map picker sets the seed and the settings that shape the map:
+
+- **Preset**: Random (a new map every match), or a named map with a fixed seed: Crossroads, Mirror Valley, Open Plains, Fair Fields, Highlands and Skirmish. A preset just sets the seed, symmetry, terrain and size, so you can change any of them afterwards.
+- **Seed**: a number up to 999999. Leave it empty for a random map; **Roll** picks one so you can look at the preview before starting. The same seed, settings and player count always give the same map. `?seed=` on the URL still jumps into an offline 1v1.
+- **Symmetry**: *Rotated 180°* (opposite bases are identical), *Mirrored* (the left half mirrored onto the right, so bases face each other across the middle), *None*, or *Auto* (rotated when the player count is even). Rotated and mirrored maps need an even number of players; with an odd count the map is not symmetric. Symmetric maps copy terrain, ore and gems exactly, so no start is better than another.
+
+The picture in the lobby shows the map for the current number of players, with the start positions in player colours.
+
+## Harvesters
+- **Basic** (default): harvesters mine, return when full and unload, and never react to danger.
+- **Smart**: harvesters also pull back to the refinery when an armed enemy their team can see gets within 7 tiles (or within range of an enemy defense), unload what they carry, mine only ore away from visible enemies and wait at the refinery if there is none, and go back to work by themselves once it is safe or ore has regrown. Enemies hiding in fog or forest can still ambush them.
+- With either setting, a harvester with a visible enemy close by shows a pulsing red warning mark, so you can react.
 
 ## Terrain
 With **Terrain: Rivers, roads and forests** (the default), maps get:
@@ -58,6 +75,7 @@ Defenses and walls don't extend the area you can build in; only regular building
 When buildings use more power than you produce, pillboxes and turrets **go offline** and production slows. The lobby's **Low power** setting picks how harsh this is:
 - **Full effects** (default): build speed and refinery unloading scale with produced / used power (down to 25%), the minimap goes dark except for your own units and buildings, and damaged power plants (and the construction yard) produce power in proportion to their health.
 - **Slower builds only**: production runs at half speed; nothing else changes.
+- **No effects**: a power shortage does nothing.
 
 ## Controls
 - **LMB**: select / drag box (**Shift** adds; double-click selects all of that type on screen)

@@ -1,6 +1,6 @@
 import { rand, randInt } from './rng';
 import { isPassable } from './data/terrain';
-import type { MapSizeRule, TerrainRule } from './rules';
+import type { MapSizeRule, SymmetryRule, TerrainRule } from './rules';
 import { Terrain } from './types';
 
 export const MAX_PLAYERS = 10;
@@ -49,22 +49,53 @@ export interface GeneratedMap {
  * bases, cliff arcs around them, forests, and roads (with bridges) linking them.
  * Retries with a derived seed until every base is connected.
  */
-export function generateMap(seed: number, players = 2, size: MapSizeRule = 'auto', style: TerrainRule = 'classic', gems = false): GeneratedMap {
+export function generateMap(
+  seed: number,
+  players = 2,
+  size: MapSizeRule = 'auto',
+  style: TerrainRule = 'classic',
+  gems = false,
+  symmetry: SymmetryRule = 'auto',
+): GeneratedMap {
   if (players < 1 || players > MAX_PLAYERS) throw new Error(`unsupported player count ${players}`);
   const side = mapSideFor(size, players);
+  const sym = resolveSymmetry(symmetry, players);
   for (let attempt = 0; ; attempt++) {
-    const map = tryGenerate((seed + attempt * 7919) | 0, players, side, style, gems);
+    const map = tryGenerate((seed + attempt * 7919) | 0, players, side, style, gems, sym);
     if (map) return map;
   }
 }
 
-/** Centre tiles of the yards, spaced evenly along the ring (integer math only). */
-function ringPoints(size: number, players: number, offset: number): { x: number; y: number }[] {
+/** The symmetry a map is actually made with: point and mirror need an even player count, since every base needs a twin. */
+export type ResolvedSymmetry = 'point' | 'mirror' | 'free';
+
+export function resolveSymmetry(symmetry: SymmetryRule, players: number): ResolvedSymmetry {
+  if (players % 2 !== 0 || players < 2) return 'free';
+  if (symmetry === 'auto') return 'point';
+  return symmetry;
+}
+
+/**
+ * Ring parameters of the yard centres, in ascending order. Evenly spaced from a random offset, except for mirrored maps:
+ * there the starts of the left half are spread along the left half of the ring and the right half is their reflection,
+ * so every base has an exact twin and none sits on the axis.
+ */
+function ringParams(size: number, players: number, offset: number, sym: ResolvedSymmetry): number[] {
   const a = START_MARGIN;
   const len = size - 1 - 2 * a;
   const perimeter = 4 * len;
-  const out = [];
-  for (let k = 0; k < players; k++) out.push(ringPoint(a, len, (offset + Math.floor((k * perimeter) / players)) % perimeter));
+  const out: number[] = [];
+  if (sym === 'mirror') {
+    const half = players / 2;
+    const path = 2 * len;
+    for (let j = 0; j < half; j++) {
+      const s = Math.floor(((2 * j + 1) * path) / (2 * half));
+      const t = (((Math.floor(len / 2) - s) % perimeter) + perimeter) % perimeter;
+      out.push(t, (len - t + perimeter) % perimeter);
+    }
+    return out.sort((x, y) => x - y);
+  }
+  for (let k = 0; k < players; k++) out.push((offset + Math.floor((k * perimeter) / players)) % perimeter);
   return out;
 }
 
@@ -78,18 +109,26 @@ function ringPoint(a: number, len: number, t: number): { x: number; y: number } 
   return { x: a, y: a + len - t };
 }
 
-function tryGenerate(seed: number, players: number, w: number, style: TerrainRule, withGems: boolean): GeneratedMap | null {
+function tryGenerate(seed: number, players: number, w: number, style: TerrainRule, withGems: boolean, sym: ResolvedSymmetry): GeneratedMap | null {
   const h = w;
   const rng = { s: seed };
   const terrain = new Uint8Array(w * h);
   const ore = new Uint16Array(w * h);
   const gems = new Uint8Array(w * h);
-  const mirror = players % 2 === 0;
+  const mirror = sym !== 'free';
+  /** The tile an index is copied to on a symmetric map. */
+  const twin = (i: number) => {
+    const x = i % w;
+    const y = (i - x) / w;
+    return sym === 'mirror' ? y * w + (w - 1 - x) : (h - 1 - y) * w + (w - 1 - x);
+  };
   const perimeter = 4 * (w - 1 - 2 * START_MARGIN);
-  // The perimeter is even, so starts k and k + n/2 are always exactly opposite.
+  // The perimeter is even, so with point symmetry starts k and k + n/2 are always exactly opposite.
   const offset = randInt(rng, 0, perimeter - 1);
-  const centres = ringPoints(w, players, offset);
-  // Ring order, before the shuffle: entries k and k + n/2 are exactly opposite.
+  const ts = ringParams(w, players, offset, sym);
+  const ringLen = w - 1 - 2 * START_MARGIN;
+  const centres = ts.map((t) => ringPoint(START_MARGIN, ringLen, t));
+  // Ring order, before the shuffle: with point symmetry entries k and k + n/2 are exactly opposite.
   const ring = centres.map((c) => ({ x: c.x + 0.5, y: c.y + 0.5 }));
   // Which slot gets which start.
   for (let i = centres.length - 1; i > 0; i--) {
@@ -103,7 +142,7 @@ function tryGenerate(seed: number, players: number, w: number, style: TerrainRul
   const set = (x: number, y: number, fn: (i: number) => void, mirrored: boolean) => {
     if (x < 0 || y < 0 || x >= w || y >= h) return;
     fn(y * w + x);
-    if (mirrored) fn((h - 1 - y) * w + (w - 1 - x));
+    if (mirrored) fn(twin(y * w + x));
   };
 
   const blob = (cx: number, cy: number, r: number, fn: (i: number) => void, mirrored = mirror) => {
@@ -122,16 +161,24 @@ function tryGenerate(seed: number, players: number, w: number, style: TerrainRul
 
   // Obstacles, scaled to the map area. Mirrored ones are placed twice.
   const areaScale = (w * h) / (64 * 64);
-  // With mirroring, features are drawn for half the ring and copied to the other half.
-  const half = mirror ? players / 2 : players;
   // Ring point halfway between start k and start k + 1.
-  const between = (k: number) =>
-    ringPoint(START_MARGIN, w - 1 - 2 * START_MARGIN, (offset + Math.floor(((2 * k + 1) * perimeter) / (2 * players))) % perimeter);
+  const between = (k: number) => {
+    if (sym === 'mirror') {
+      const gap = (ts[(k + 1) % players] - ts[k] + perimeter) % perimeter || perimeter;
+      return ringPoint(START_MARGIN, ringLen, (ts[k] + Math.floor(gap / 2)) % perimeter);
+    }
+    return ringPoint(START_MARGIN, ringLen, (offset + Math.floor(((2 * k + 1) * perimeter) / (2 * players))) % perimeter);
+  };
+  // With symmetry, features are drawn for one half of the map and copied to the other, so only these starts and
+  // neighbour pairs are visited (with `mirror` on); a pair across the axis maps onto itself.
+  const all = Array.from({ length: players }, (_, k) => k);
+  const startReps = sym === 'point' ? all.slice(0, players / 2) : sym === 'mirror' ? all.filter((k) => ring[k].x < mid) : all;
+  const pairReps = sym === 'point' ? all.slice(0, players / 2) : sym === 'mirror' ? all.filter((k) => between(k).x + 0.5 <= mid) : all;
 
   if (style === 'rich') {
     // Rivers from the map edge between neighbouring bases towards the centre.
     // The contested ore field later cuts a ford into each one.
-    for (let k = 0; k < half; k++) {
+    for (const k of pairReps) {
       if (players >= 6 && k % 2 === 1) continue;
       const p = between(k);
       const px = p.x + 0.5;
@@ -156,7 +203,7 @@ function tryGenerate(seed: number, players: number, w: number, style: TerrainRul
 
     // A cliff arc around the side of each base that faces the centre, with a gap
     // towards the centre (where the road leaves) and one to the side.
-    for (let k = 0; k < half; k++) {
+    for (const k of startReps) {
       const s = ring[k];
       const d = dist(mid - s.x, mid - s.y) || 1;
       const ux = (mid - s.x) / d;
@@ -244,7 +291,7 @@ function tryGenerate(seed: number, players: number, w: number, style: TerrainRul
       (i) => {
         terrain[i] = Terrain.Grass;
         // A tile and its mirror share one slot; the first call is the tile nearest the field.
-        const key = Math.min(i, w * h - 1 - i);
+        const key = Math.min(i, twin(i));
         let tile = mirror ? drawn.get(key) : undefined;
         if (!tile) {
           const amount = randInt(rng, lo, hi);
@@ -260,7 +307,7 @@ function tryGenerate(seed: number, players: number, w: number, style: TerrainRul
   };
 
   // Two home fields per base, either side of the direction towards the centre.
-  for (const s of mirror ? ring.slice(0, half) : startCenters) {
+  for (const s of mirror ? startReps.map((k) => ring[k]) : startCenters) {
     const dx = mid - s.x;
     const dy = mid - s.y;
     const d = dist(dx, dy) || 1;
@@ -271,7 +318,7 @@ function tryGenerate(seed: number, players: number, w: number, style: TerrainRul
   }
 
   // Contested fields halfway between neighbouring starts, pulled towards the centre, and one in the middle.
-  for (let k = 0; k < half; k++) {
+  for (const k of pairReps) {
     const p = between(k);
     const cx = p.x + 0.5 + (mid - p.x - 0.5) * 0.3;
     const cy = p.y + 0.5 + (mid - p.y - 0.5) * 0.3;
@@ -303,8 +350,8 @@ function tryGenerate(seed: number, players: number, w: number, style: TerrainRul
         }
       }
     };
-    for (let k = 0; k < half; k++) road(ring[k].x, ring[k].y, mid, mid);
-    if (players >= 3) for (let k = 0; k < half; k++) road(ring[k].x, ring[k].y, ring[(k + 1) % players].x, ring[(k + 1) % players].y);
+    for (const k of startReps) road(ring[k].x, ring[k].y, mid, mid);
+    if (players >= 3) for (const k of pairReps) road(ring[k].x, ring[k].y, ring[(k + 1) % players].x, ring[(k + 1) % players].y);
   }
 
   // Clear the base areas.

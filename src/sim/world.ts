@@ -34,15 +34,16 @@ const START_UNITS: Record<StartUnitsRule, [UnitType, number, number][]> = {
 /** Internal team for a player who picked none in the lobby, so nobody shares it. */
 const SOLO_TEAM = 100;
 
-/** `teams[i]` is player i's lobby team, 0 for none. `difficulties[i]` defaults to Normal. */
+/** `teams[i]` is player i's lobby team, 0 for none. `difficulties[i]` defaults to Normal and `handicaps[i]` to 100%. */
 export function createWorld(
   seed: number,
   playerCount = 2,
   rules: GameRules = DEFAULT_RULES,
   teams: number[] = [],
   difficulties: Difficulty[] = [],
+  handicaps: number[] = [],
 ): World {
-  const map = generateMap(seed, playerCount, rules.mapSize, rules.terrain, hasGems(rules));
+  const map = generateMap(seed, playerCount, rules.mapSize, rules.terrain, hasGems(rules), rules.symmetry);
   const n = map.w * map.h;
   const blocked = new Uint8Array(n);
   for (let i = 0; i < n; i++) blocked[i] = isPassable(map.terrain[i]) ? 0 : 1;
@@ -74,12 +75,13 @@ export function createWorld(
     const start = map.starts[p];
     const player: Player = {
       id: p,
-      credits: rules.credits,
+      credits: Math.floor((rules.credits * (handicaps[p] ?? 100)) / 100),
       powerProduced: 0,
       powerUsed: 0,
       defeated: false,
       team: teams[p] ? teams[p] : SOLO_TEAM + p,
       difficulty: difficulties[p] ?? 'normal',
+      handicap: handicaps[p] ?? 100,
       stats: {
         unitsBuilt: 0,
         unitsLost: 0,

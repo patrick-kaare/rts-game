@@ -2,7 +2,7 @@ import { DAMAGE_TABLE, type Weapon } from '../data/units';
 import { TILE, type Armor, type Entity, type World } from '../types';
 import { areAllies, buildingDef, distSqToEntity, isProtected, isWall, removeEntity, tileOf, unitDef, weaponOf } from '../world';
 import { aimAt, clearPath, followPath, isMoving, setPath } from './movement';
-import { isLowPower } from './production';
+import { isPowerShort } from './production';
 
 export function armorOf(e: Entity): Armor {
   return e.kind === 'building' ? 'building' : unitDef(e).armor;
@@ -94,7 +94,7 @@ export function engage(world: World, e: Entity, t: Entity, chase: boolean): bool
 export function updateDefense(world: World, e: Entity): void {
   const weapon = buildingDef(e).weapon!;
   if (e.cooldown > 0) e.cooldown--;
-  if (isLowPower(world.players[e.owner])) {
+  if (isPowerShort(world, world.players[e.owner])) {
     e.targetId = 0;
     return;
   }

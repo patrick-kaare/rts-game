@@ -487,19 +487,19 @@ describe('rules', () => {
   const units = (w: World, owner: number) => [...w.entities.values()].filter((e) => e.owner === owner && e.kind === 'unit').map((e) => e.type);
 
   it('sets starting credits and units', () => {
-    const w = createWorld(3, 3, { credits: 5000, fog: 'full', mapSize: 'auto', startUnits: 'army', terrain: 'rich', power: 'full', ore: 'both', construction: 'safe' });
+    const w = createWorld(3, 3, { ...DEFAULT_RULES, credits: 5000, fog: 'full', mapSize: 'auto', startUnits: 'army', terrain: 'rich', power: 'full', ore: 'both', construction: 'safe' });
     for (const p of w.players) {
       expect(p.credits).toBe(5000);
       expect(units(w, p.id).sort()).toEqual(['rifleman', 'rifleman', 'rifleman', 'rifleman', 'tank', 'tank']);
     }
     // Every starting unit stands on open ground.
     for (const e of w.entities.values()) if (e.kind === 'unit') expect(w.blocked[tileOf(w, e.x, e.y)]).toBe(0);
-    expect(units(createWorld(3, 2, { credits: 1000, fog: 'full', mapSize: 'auto', startUnits: 'none', terrain: 'rich', power: 'full', ore: 'both', construction: 'safe' }), 0)).toEqual([]);
+    expect(units(createWorld(3, 2, { ...DEFAULT_RULES, credits: 1000, fog: 'full', mapSize: 'auto', startUnits: 'none', terrain: 'rich', power: 'full', ore: 'both', construction: 'safe' }), 0)).toEqual([]);
     expect(units(createWorld(3), 0)).toEqual(['rifleman', 'rifleman']);
   });
 
   it('picks the map size, but never too small for the players', () => {
-    const rules = (mapSize: GameRules['mapSize']): GameRules => ({ credits: 3000, fog: 'full', mapSize, startUnits: 'squad', terrain: 'rich', power: 'full', ore: 'both', construction: 'safe' });
+    const rules = (mapSize: GameRules['mapSize']): GameRules => ({ ...DEFAULT_RULES, credits: 3000, fog: 'full', mapSize, startUnits: 'squad', terrain: 'rich', power: 'full', ore: 'both', construction: 'safe' });
     expect(createWorld(1, 2, rules('huge')).w).toBe(160);
     expect(createWorld(1, 4, rules('small')).w).toBe(64);
     expect(createWorld(1, 8, rules('small')).w).toBe(96);
@@ -507,19 +507,19 @@ describe('rules', () => {
   });
 
   it('fog: explored map and no fog', () => {
-    const explored = createWorld(1, 2, { credits: 3000, fog: 'explored', mapSize: 'auto', startUnits: 'squad', terrain: 'rich', power: 'full', ore: 'both', construction: 'safe' });
+    const explored = createWorld(1, 2, { ...DEFAULT_RULES, credits: 3000, fog: 'explored', mapSize: 'auto', startUnits: 'squad', terrain: 'rich', power: 'full', ore: 'both', construction: 'safe' });
     stepWorld(explored);
     expect(explored.explored[0].every((v) => v === 1)).toBe(true);
     expect(explored.visible[0].every((v) => v === 1)).toBe(false);
-    const off = createWorld(1, 2, { credits: 3000, fog: 'off', mapSize: 'auto', startUnits: 'squad', terrain: 'rich', power: 'full', ore: 'both', construction: 'safe' });
+    const off = createWorld(1, 2, { ...DEFAULT_RULES, credits: 3000, fog: 'off', mapSize: 'auto', startUnits: 'squad', terrain: 'rich', power: 'full', ore: 'both', construction: 'safe' });
     for (let i = 0; i < 5; i++) stepWorld(off);
     expect(off.visible[1].every((v) => v === 1)).toBe(true);
     expect(off.explored[1].every((v) => v === 1)).toBe(true);
   });
 
   it('is part of the state hash', () => {
-    const a = createWorld(5, 2, { credits: 3000, fog: 'full', mapSize: 'auto', startUnits: 'squad', terrain: 'rich', power: 'full', ore: 'both', construction: 'safe' });
-    const b = createWorld(5, 2, { credits: 3000, fog: 'off', mapSize: 'auto', startUnits: 'squad', terrain: 'rich', power: 'full', ore: 'both', construction: 'safe' });
+    const a = createWorld(5, 2, { ...DEFAULT_RULES, credits: 3000, fog: 'full', mapSize: 'auto', startUnits: 'squad', terrain: 'rich', power: 'full', ore: 'both', construction: 'safe' });
+    const b = createWorld(5, 2, { ...DEFAULT_RULES, credits: 3000, fog: 'off', mapSize: 'auto', startUnits: 'squad', terrain: 'rich', power: 'full', ore: 'both', construction: 'safe' });
     expect(stateHash(a)).not.toBe(stateHash(b));
   });
 });
@@ -592,7 +592,7 @@ describe('teams', () => {
     expect(stateHash(createWorld(5, 3, DEFAULT_RULES, [1, 1, 0]))).not.toBe(stateHash(createWorld(5, 3)));
   });
 
-  const teamRules: GameRules = { credits: 10000, fog: 'full', mapSize: 'small', startUnits: 'army', terrain: 'rich', power: 'full', ore: 'both', construction: 'safe' };
+  const teamRules: GameRules = { ...DEFAULT_RULES, credits: 10000, fog: 'full', mapSize: 'small', startUnits: 'army', terrain: 'rich', power: 'full', ore: 'both', construction: 'safe' };
 
   it('a 2v2 AI match is deterministic', () => {
     const a = aiMatch(4, 4, teamRules, [1, 1, 2, 2]);
@@ -681,7 +681,7 @@ describe('difficulty', () => {
 
 describe('AI match', () => {
   it('is deterministic with non-default rules', () => {
-    const rules: GameRules = { credits: 10000, fog: 'off', mapSize: 'medium', startUnits: 'army', terrain: 'rich', power: 'basic', ore: 'regrow', construction: 'safe' };
+    const rules: GameRules = { ...DEFAULT_RULES, credits: 10000, fog: 'off', mapSize: 'medium', startUnits: 'army', terrain: 'rich', power: 'basic', ore: 'regrow', construction: 'safe' };
     const a = aiMatch(8, 3, rules);
     const b = aiMatch(8, 3, rules);
     for (let i = 0; i < 2000; i++) {

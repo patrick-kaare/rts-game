@@ -1,13 +1,19 @@
 import { NetTransport, type StartInfo } from '../net/net';
 import { TEAM_OPTIONS, sideCount, type MatchPlayer, type SlotInfo, type SlotSetting } from '../net/protocol';
 import { TEAM } from '../render/palette';
-import { MAP_SIDES, MAX_PLAYERS, mapSideFor } from '../sim/map';
+import { MAP_SIDES, MAX_PLAYERS, generateMap, mapSideFor, resolveSymmetry, type GeneratedMap } from '../sim/map';
+import { MAP_PRESETS, applyPreset, presetOf } from '../sim/presets';
+import { Terrain } from '../sim/types';
 import {
   CREDIT_OPTIONS,
   DEFAULT_RULES,
   DIFFICULTY_OPTIONS,
   FOG_OPTIONS,
+  HANDICAP_OPTIONS,
+  HARVESTER_OPTIONS,
   MAP_SIZE_OPTIONS,
+  MAX_SEED,
+  SYMMETRY_OPTIONS,
   CONSTRUCTION_OPTIONS,
   ORE_OPTIONS,
   POWER_OPTIONS,
@@ -18,6 +24,7 @@ import {
   type Difficulty,
   type GameRules,
   type MapSizeRule,
+  hasGems,
 } from '../sim/rules';
 import { ChatBox, chatColor } from './chat';
 
@@ -77,7 +84,9 @@ function loadRules(): GameRules {
 const FOG_TEXT = { full: 'Fog of war', explored: 'Map revealed', off: 'No fog' };
 const START_UNITS_TEXT = { none: 'Construction yard only', squad: '2 riflemen', army: '4 riflemen, 2 tanks' };
 const TERRAIN_TEXT = { rich: 'Rivers, roads and forests', classic: 'Classic' };
-const POWER_TEXT = { full: 'Full effects', basic: 'Slower builds only' };
+const POWER_TEXT = { full: 'Full effects', basic: 'Slower builds only', off: 'No effects' };
+const HARVESTER_TEXT = { basic: 'Basic: mine and unload', smart: 'Smart: retreat from enemies' };
+const SYMMETRY_TEXT = { auto: 'Auto', point: 'Rotated 180°', mirror: 'Mirrored', free: 'None' };
 const CONSTRUCTION_TEXT = { safe: 'Indestructible', vulnerable: 'Can be attacked' };
 const ORE_TEXT = { both: 'Regrows, gem fields', regrow: 'Regrows', gems: 'Gem fields', finite: 'Finite' };
 const MAP_SIZE_TEXT = { auto: 'Auto', small: 'Small', medium: 'Medium', large: 'Large', huge: 'Huge' };
@@ -93,6 +102,8 @@ function localSlots(name: string): SlotInfo[] {
     team: 0,
     difficulty: 'normal',
     spectator: false,
+    handicap: 100,
+    ready: true,
   }));
 }
 
@@ -351,7 +362,12 @@ export class Lobby {
         r.append(h('span', SLOT_TEXT[s.kind]));
       }
       if (s.kind === 'ai') r.append(this.difficultyPicker(i, s.difficulty, isHost));
-      if ((s.kind === 'human' && !s.spectator) || s.kind === 'ai') r.append(this.teamPicker(i, s.team, isHost || i === you));
+      if ((s.kind === 'human' && !s.spectator) || s.kind === 'ai') {
+        r.append(this.handicapPicker(i, s.handicap, isHost));
+        r.append(this.teamPicker(i, s.team, isHost || i === you));
+      }
+      // Ready check: online humans other than the host agree to the rules before the host can start.
+      if (net && s.kind === 'human' && !s.spectator && i !== 0) r.append(this.readyControl(i === you, s.ready));
       list.append(r);
     });
     // Rules on the left, slots on the right; stacks on narrow screens.
@@ -372,15 +388,20 @@ export class Lobby {
 
     const taken = this.slots.filter((s) => (s.kind === 'human' && !s.spectator) || s.kind === 'ai');
     const oneSide = taken.length >= 2 && sideCount(taken.map((s) => s.team)) < 2;
+    const waiting = net ? this.slots.filter((s, i) => i !== 0 && s.kind === 'human' && !s.spectator && !s.ready).map((s) => s.name) : [];
     const actions = row();
     if (isHost) {
       const start = button(`Start (${taken.length} players)`, () => this.start());
-      start.disabled = taken.length < 2 || oneSide;
+      start.disabled = taken.length < 2 || oneSide || waiting.length > 0;
       actions.append(start);
+      const teams = button('Auto teams', () => this.autoTeams(), 'secondary');
+      teams.title = 'Split everyone into two teams, or clear the teams if there are any';
+      actions.append(teams);
     } else actions.append(p(you < 0 ? 'Watching — waiting for the host to start…' : 'Waiting for the host to start…'));
     actions.append(button('Leave', () => this.leave(), 'secondary'));
     box.append(actions);
     if (oneSide) box.append(p('Everyone is on the same team. Put someone on another team to start.', 'error'));
+    if (isHost && waiting.length) box.append(p(`Waiting for ${waiting.join(', ')} to be ready.`, 'hint'));
     if (error) box.append(p(error, 'error'));
     box.append(
       p(
@@ -407,6 +428,39 @@ export class Lobby {
     if (this.online) return this.net!.setTeam(i, team);
     this.slots[i] = { ...this.slots[i], team };
     this.renderRoom();
+  }
+
+  /** Percent more or less starting credits, build speed and income; only the host changes it. */
+  private handicapPicker(i: number, handicap: number, editable: boolean): HTMLElement {
+    const text = (v: number) => (v === 100 ? 'Even' : `${v > 100 ? '+' : '−'}${Math.abs(v - 100)}%`);
+    if (!editable) return h('span', handicap === 100 ? '' : text(handicap), 'handicap');
+    const sel = document.createElement('select');
+    sel.className = 'handicap';
+    sel.title = 'Handicap: scales starting credits, build speed and income';
+    for (const v of HANDICAP_OPTIONS) sel.append(new Option(text(v), String(v), false, v === handicap));
+    sel.addEventListener('change', () => this.setHandicap(i, Number(sel.value)));
+    return sel;
+  }
+
+  private setHandicap(i: number, handicap: number) {
+    if (this.online) return this.net!.setHandicap(i, handicap);
+    this.slots[i] = { ...this.slots[i], handicap };
+    this.renderRoom();
+  }
+
+  /** Your own button to say you agree to the rules; everyone else's status as a badge. */
+  private readyControl(mine: boolean, ready: boolean): HTMLElement {
+    if (!mine) return h('span', ready ? '✓ Ready' : 'Not ready', `ready-badge${ready ? ' on' : ''}`);
+    const b = button(ready ? '✓ Ready' : 'Ready', () => this.net?.setReady(!ready), ready ? 'small ready on' : 'small ready');
+    b.title = ready ? 'Click to take it back' : 'Tell the host you agree to the rules';
+    return b;
+  }
+
+  /** Host: split the players into two teams, in slot order, or clear all teams if some are set. */
+  private autoTeams() {
+    const taken = this.slots.map((s, i) => [s, i] as const).filter(([s]) => (s.kind === 'human' && !s.spectator) || s.kind === 'ai');
+    const clear = taken.some(([s]) => s.team > 0);
+    taken.forEach(([, i], k) => this.setTeam(i, clear ? 0 : (k % 2) + 1));
   }
 
   private difficultyPicker(i: number, difficulty: Difficulty, editable: boolean): HTMLElement {
@@ -448,9 +502,11 @@ export class Lobby {
       ['Units', START_UNITS_OPTIONS, rules.startUnits, (v) => START_UNITS_TEXT[v as GameRules['startUnits']], (v) => (rules.startUnits = v as GameRules['startUnits']), () => false],
       ['Building', CONSTRUCTION_OPTIONS, rules.construction, (v) => CONSTRUCTION_TEXT[v as GameRules['construction']], (v) => (rules.construction = v as GameRules['construction']), () => false],
       ['Low power', POWER_OPTIONS, rules.power, (v) => POWER_TEXT[v as GameRules['power']], (v) => (rules.power = v as GameRules['power']), () => false],
+      ['Harvesters', HARVESTER_OPTIONS, rules.harvesters, (v) => HARVESTER_TEXT[v as GameRules['harvesters']], (v) => (rules.harvesters = v as GameRules['harvesters']), () => false],
     ];
     const grid = document.createElement('div');
     grid.className = 'rules';
+    this.mapFields(grid, editable, players);
     for (const [name, options, current, text, set, disabled] of fields) {
       grid.append(label(name));
       if (!editable) {
@@ -472,6 +528,140 @@ export class Lobby {
     return grid;
   }
 
+  /** The map picker: a preset, the seed (empty = a new random map every match), symmetry, and a preview of the result. */
+  private mapFields(grid: HTMLElement, editable: boolean, players: number) {
+    const rules = this.rules;
+    const preset = presetOf(rules);
+    const current = preset ? preset.id : rules.seed ? 'custom' : 'random';
+    grid.append(label('Map preset'));
+    if (!editable) grid.append(h('span', preset ? preset.name : rules.seed ? 'Custom' : 'Random'));
+    else {
+      const sel = document.createElement('select');
+      sel.append(new Option('Random (new every match)', 'random', false, current === 'random'));
+      for (const m of MAP_PRESETS) {
+        const o = new Option(m.name, m.id, false, current === m.id);
+        o.title = m.text;
+        sel.append(o);
+      }
+      if (current === 'custom') sel.append(new Option('Custom', 'custom', true, true));
+      sel.addEventListener('change', () => {
+        if (sel.value === 'random') rules.seed = 0;
+        else {
+          const m = MAP_PRESETS.find((x) => x.id === sel.value);
+          if (m) applyPreset(rules, m);
+        }
+        this.changeRules();
+      });
+      grid.append(sel);
+    }
+
+    grid.append(label('Seed'));
+    if (!editable) grid.append(h('span', rules.seed ? String(rules.seed) : 'Random'));
+    else {
+      const seed = input('Random', rules.seed ? String(rules.seed) : '');
+      seed.inputMode = 'numeric';
+      seed.maxLength = String(MAX_SEED).length;
+      seed.className = 'seed-input';
+      seed.title = 'Leave empty for a new random map every match. The same seed and settings always give the same map.';
+      seed.addEventListener('input', () => (seed.value = seed.value.replace(/\D/g, '')));
+      seed.addEventListener('change', () => {
+        rules.seed = Math.min(MAX_SEED, Number(seed.value) || 0);
+        this.changeRules();
+      });
+      const roll = button('Roll', () => {
+        rules.seed = 1 + Math.floor(Math.random() * MAX_SEED);
+        this.changeRules();
+      }, 'secondary small');
+      roll.title = 'Pick a random seed, so you can see the map before the match';
+      const wrap = document.createElement('div');
+      wrap.className = 'seed-row';
+      wrap.append(seed, roll);
+      grid.append(wrap);
+    }
+
+    const resolved = resolveSymmetry(rules.symmetry, players);
+    grid.append(label('Symmetry'));
+    const symText = (v: GameRules['symmetry']) => {
+      const t = SYMMETRY_TEXT[v];
+      if (v === 'auto') return `${t} (${SYMMETRY_TEXT[resolveSymmetry('auto', players)].toLowerCase()})`;
+      return (v === 'point' || v === 'mirror') && players % 2 !== 0 ? `${t} (needs an even number of players)` : t;
+    };
+    if (!editable) grid.append(h('span', symText(rules.symmetry)));
+    else {
+      const sel = document.createElement('select');
+      for (const v of SYMMETRY_OPTIONS) sel.append(new Option(symText(v), v, false, v === rules.symmetry));
+      sel.addEventListener('change', () => {
+        rules.symmetry = sel.value as GameRules['symmetry'];
+        this.changeRules();
+      });
+      grid.append(sel);
+    }
+
+    const note = resolved === 'free' ? 'Not symmetric: starts and terrain are not mirrored.' : resolved === 'point' ? 'Fair: every base has an identical twin on the opposite side.' : 'Fair: every base has an identical twin across the middle.';
+    const preview = this.mapPreview(players);
+    preview.classList.add('map-preview');
+    const wrap = document.createElement('div');
+    wrap.className = 'map-preview-wrap';
+    wrap.append(preview, h('small', rules.seed ? note : 'Pick a preset or roll a seed to see the map. Random maps are made when the match starts.', 'hint'));
+    grid.append(wrap);
+  }
+
+  private previewCache: { key: string; map: GeneratedMap } | null = null;
+
+  /** A small picture of the map the current rules make for this many players; a placeholder for random maps. */
+  private mapPreview(players: number): HTMLCanvasElement {
+    const rules = this.rules;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 160;
+    const g = canvas.getContext('2d');
+    if (!g) return canvas;
+    g.fillStyle = '#0b0f14';
+    g.fillRect(0, 0, 160, 160);
+    if (!rules.seed) {
+      g.fillStyle = '#5b6573';
+      g.font = '14px sans-serif';
+      g.textAlign = 'center';
+      g.fillText('Random map', 80, 84);
+      return canvas;
+    }
+    const count = Math.min(MAX_PLAYERS, Math.max(2, players));
+    const key = `${rules.seed}|${count}|${rules.mapSize}|${rules.terrain}|${rules.symmetry}|${hasGems(rules)}`;
+    if (this.previewCache?.key !== key) {
+      this.previewCache = { key, map: generateMap(rules.seed, count, rules.mapSize, rules.terrain, hasGems(rules), rules.symmetry) };
+    }
+    const { w, terrain, ore, gems, starts } = this.previewCache.map;
+    const scale = 160 / w;
+    const colors: Record<number, string> = {
+      [Terrain.Grass]: '#2f4a2c',
+      [Terrain.Rock]: '#6b6e73',
+      [Terrain.Water]: '#245a86',
+      [Terrain.Forest]: '#1d4d22',
+      [Terrain.Road]: '#85734f',
+      [Terrain.Bridge]: '#7a5a36',
+    };
+    const img = g.createImageData(160, 160);
+    const rgb = (css: string) => [parseInt(css.slice(1, 3), 16), parseInt(css.slice(3, 5), 16), parseInt(css.slice(5, 7), 16)];
+    for (let y = 0; y < 160; y++) {
+      for (let x = 0; x < 160; x++) {
+        const i = Math.floor(y / scale) * w + Math.floor(x / scale);
+        const c = rgb(gems[i] ? '#6fd0ff' : ore[i] ? '#e0a82e' : colors[terrain[i]] ?? '#2f4a2c');
+        const o = (y * 160 + x) * 4;
+        img.data.set([c[0], c[1], c[2], 255], o);
+      }
+    }
+    g.putImageData(img, 0, 0);
+    starts.forEach((s, i) => {
+      g.fillStyle = TEAM[i].css;
+      g.strokeStyle = '#000';
+      g.lineWidth = 1.5;
+      g.beginPath();
+      g.arc((s.x + 1.5) * scale, (s.y + 1.5) * scale, 5, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
+    });
+    return canvas;
+  }
+
   private changeRules() {
     store.set(RULES_KEY, JSON.stringify(this.rules));
     if (this.online) this.net!.setRules(this.rules);
@@ -481,7 +671,7 @@ export class Lobby {
   private setSlot(i: number, kind: SlotSetting) {
     if (this.online) return this.net!.setSlot(i, kind);
     if (kind === 'open') return this.goOnline(i);
-    this.slots[i] = { kind, name: '', connected: true, team: this.slots[i].team, difficulty: this.slots[i].difficulty, spectator: false };
+    this.slots[i] = { kind, name: '', connected: true, team: this.slots[i].team, difficulty: this.slots[i].difficulty, spectator: false, handicap: this.slots[i].handicap, ready: true };
     this.renderRoom();
   }
 
@@ -505,6 +695,7 @@ export class Lobby {
       setup,
       local.map((s) => s.team),
       local.map((s) => s.difficulty),
+      local.map((s) => s.handicap),
       local[0].spectator,
     );
   }
@@ -523,11 +714,11 @@ export class Lobby {
     const players: MatchPlayer[] = [];
     const spectator = this.slots[0].spectator;
     this.slots.forEach((s, i) => {
-      if (s.kind === 'human' && !s.spectator) players.push({ name: s.name, ai: false, team: s.team, difficulty: 'normal' });
-      else if (s.kind === 'ai') players.push({ name: `AI ${i + 1}`, ai: true, team: s.team, difficulty: s.difficulty });
+      if (s.kind === 'human' && !s.spectator) players.push({ name: s.name, ai: false, team: s.team, difficulty: 'normal', handicap: s.handicap });
+      else if (s.kind === 'ai') players.push({ name: `AI ${i + 1}`, ai: true, team: s.team, difficulty: s.difficulty, handicap: s.handicap });
     });
     this.hide();
-    this.hooks.playLocal((Math.random() * 2 ** 31) | 0, players, { ...this.rules }, spectator);
+    this.hooks.playLocal(this.rules.seed || (Math.random() * 2 ** 31) | 0, players, { ...this.rules }, spectator);
   }
 
   /** A fresh, empty lobby box. Only a change of screen animates in; re-rendering the same one stays still. */

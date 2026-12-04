@@ -122,6 +122,26 @@ export function applyCommand(world: World, playerId: number, cmd: Command): void
       removeEntity(world, b);
       return;
     }
+    case 'giveCredits': {
+      const to = world.players[cmd.to];
+      if (!to || to.defeated || cmd.to === playerId || !areAllies(world, playerId, cmd.to)) return;
+      const amount = Math.min(cmd.amount, p.credits);
+      if (amount <= 0) return;
+      p.credits -= amount;
+      to.credits += amount;
+      return;
+    }
+    case 'giveUnits': {
+      const to = world.players[cmd.to];
+      if (!to || to.defeated || cmd.to === playerId || !areAllies(world, playerId, cmd.to)) return;
+      for (const e of ownUnits(world, playerId, cmd.ids)) {
+        e.owner = cmd.to;
+        e.order = { t: 'idle' };
+        e.targetId = 0;
+        clearPath(e);
+      }
+      return;
+    }
     case 'surrender': {
       for (const e of [...world.entities.values()]) if (e.owner === playerId) removeEntity(world, e);
       p.defeated = true;

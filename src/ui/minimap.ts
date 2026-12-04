@@ -1,7 +1,7 @@
 import { TILE_PX } from '../client';
 import type { Game } from '../game';
 import { TEAM } from '../render/palette';
-import { isLowPower } from '../sim/systems/production';
+import { isPowerShort } from '../sim/systems/production';
 import { TILE, Terrain, type World } from '../sim/types';
 
 const SIZE = 192;
@@ -106,7 +106,7 @@ export class Minimap {
     const sx = SIZE / world.w;
     const sy = SIZE / world.h;
     // Full power rules: radar goes dark at low power, showing only our own things.
-    const dark = me >= 0 && world.rules.power === 'full' && isLowPower(world.players[me]);
+    const dark = me >= 0 && world.rules.power === 'full' && isPowerShort(world, world.players[me]);
     ctx.imageSmoothingEnabled = false;
     if (dark) {
       ctx.fillStyle = '#16181c';

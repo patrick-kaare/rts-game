@@ -767,6 +767,35 @@ body {
   color: var(--muted);
 }
 
+.slot {
+  flex-wrap: wrap;
+}
+
+.slot .handicap {
+  flex: none;
+  width: auto;
+}
+
+.slot span.handicap {
+  color: var(--muted);
+  flex: none;
+}
+
+.ready-badge {
+  flex: none !important;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.ready-badge.on,
+.slot button.ready.on {
+  color: var(--ok);
+}
+
+.slot button.ready.on {
+  border-color: var(--ok);
+}
+
 .slot.closed i,
 .slot.closed span {
   opacity: 0.35;
@@ -785,6 +814,36 @@ body {
 
 .rules > span {
   padding: 7px 0;
+}
+
+.seed-row {
+  display: flex;
+  gap: 6px;
+}
+
+.seed-row .seed-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.map-preview-wrap {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.map-preview {
+  width: 160px;
+  height: 160px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  image-rendering: pixelated;
+}
+
+.map-preview-wrap small {
+  text-align: center;
 }
 
 /* Chat: a panel next to the lobby box, or floating over the map in game. */
@@ -1161,4 +1220,70 @@ button:active:not(:disabled) {
     animation-delay: 0s !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* Sending credits and units to allies. */
+.allies {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  animation: fade-in 0.2s ease-out;
+}
+
+.allies[hidden] {
+  display: none;
+}
+
+.allies h3 {
+  margin: 0 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ally {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ally i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex: none;
+}
+
+.ally span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ally button {
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: inherit;
+  cursor: pointer;
+}
+
+.ally button:hover:not(:disabled) {
+  border-color: var(--ok);
+}
+
+.ally button:disabled {
+  opacity: 0.4;
+  cursor: default;
 }

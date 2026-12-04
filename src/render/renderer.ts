@@ -4,7 +4,8 @@ import type { Camera } from '../input/camera';
 import { BUILDINGS } from '../sim/data/buildings';
 import { itemProgressTotal } from '../sim/data/items';
 import { canPlace, tileBuildable, wallLine, wallLineTiles } from '../sim/systems/construction';
-import { isLowPower } from '../sim/systems/production';
+import { harvesterThreatened } from '../sim/systems/economy';
+import { isPowerShort } from '../sim/systems/production';
 import { TILE, Terrain, type BuildingType, type Entity, type SimEvent, type World } from '../sim/types';
 import { areAllies, buildingDef } from '../sim/world';
 import { Effects } from './effects';
@@ -272,6 +273,8 @@ export class Renderer {
         o.ellipse(x, y + 1, r + 2, r * 0.85 + 2).stroke({ width: 1.5, color: team.light, alpha: 0.95 });
       }
       if (selected || state.hovered === e.id) this.healthBar(o, x - r, y - r - 6, r * 2, e.hp / e.maxHp);
+      // Harvesters with a visible armed enemy close by get a pulsing warning, however the harvester rule is set.
+      if (e.type === 'harvester' && e.owner === me && harvesterThreatened(world, e)) this.warnMark(o, x, y - r - 12);
     }
 
     for (const e of world.entities.values()) {
@@ -368,6 +371,14 @@ export class Renderer {
       g.moveTo(x + x0, y + y0).lineTo(x + x1, y + y1);
     }
     g.stroke({ width: 1.5, color: 0xfacc15, alpha: 0.45 });
+  }
+
+  /** A pulsing red warning triangle with an exclamation mark, centred at (x, y). */
+  private warnMark(g: Graphics, x: number, y: number) {
+    const pulse = 0.65 + 0.35 * Math.sin(performance.now() / 140);
+    g.poly([x, y - 7, x + 7, y + 5, x - 7, y + 5]).fill({ color: 0xdc2626, alpha: pulse }).stroke({ width: 1.2, color: 0xfecaca, alpha: pulse });
+    g.rect(x - 0.8, y - 3, 1.6, 4.5).fill(0xffffff);
+    g.rect(x - 0.8, y + 2, 1.6, 1.6).fill(0xffffff);
   }
 
   private healthBar(g: Graphics, x: number, y: number, w: number, frac: number) {
@@ -811,7 +822,7 @@ function aimOf(e: Entity): number {
 
 /** Defenses stop firing at low power; they are drawn dimmed then. */
 function isOffline(world: World, e: Entity): boolean {
-  return buildingDef(e).category === 'defense' && isLowPower(world.players[e.owner]);
+  return buildingDef(e).category === 'defense' && isPowerShort(world, world.players[e.owner]);
 }
 
 export function placementOrigin(state: ClientState, camera: Camera, w: number, h: number) {

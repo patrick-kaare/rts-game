@@ -1,7 +1,7 @@
 import { TILE, type Entity, type World } from '../types';
 import { areAllies, unitDef } from '../world';
 import { currentOrAcquire, engage } from './combat';
-import { updateHarvester } from './economy';
+import { startHarvesting, updateHarvester } from './economy';
 import { followPath, isMoving, setPath } from './movement';
 
 /** Per-unit order logic: what each unit does this tick. */
@@ -13,6 +13,11 @@ export function updateUnit(world: World, e: Entity): void {
 
   switch (o.t) {
     case 'idle': {
+      // Smart harvesters go back to work by themselves, e.g. once ore has regrown.
+      if (e.type === 'harvester' && world.rules.harvesters === 'smart' && (world.tick + e.id) % 100 === 0) {
+        startHarvesting(e);
+        return;
+      }
       if (def.weapon) {
         const t = currentOrAcquire(world, e, sight + TILE * 2);
         if (t && engage(world, e, t, true)) return;

@@ -21,10 +21,13 @@ class Client {
   errors: string[] = [];
   desyncs: number[] = [];
   presence: boolean[] = [];
+  /** Say "ready" whenever the lobby shows us as not ready (joined players only). */
+  autoReady = true;
 
   constructor(url: string) {
     this.net = new NetTransport(url);
     this.net.onLobby = (s, r, w) => {
+      if (this.autoReady && this.net.slot > 0 && s[this.net.slot]?.kind === 'human' && !s[this.net.slot].ready) this.net.setReady(true);
       this.lobby = s;
       this.rules = r;
       this.spectators = w;
@@ -32,7 +35,7 @@ class Client {
     this.net.onStart = (info) => {
       this.info = info;
       const { seed, players, rules } = info;
-      this.world = createWorld(seed, players.length, rules, players.map((p) => p.team), players.map((p) => p.difficulty));
+      this.world = createWorld(seed, players.length, rules, players.map((p) => p.team), players.map((p) => p.difficulty), players.map((p) => p.handicap));
     };
     this.net.onError = (m) => this.errors.push(m);
     this.net.onDesync = (t) => this.desyncs.push(t);
@@ -196,7 +199,7 @@ describe('game server', () => {
   });
 
   it('takes the setup from create and lets only the host change the rules', async () => {
-    const rules: GameRules = { credits: 10000, fog: 'off', mapSize: 'large', startUnits: 'army', terrain: 'rich', power: 'full', ore: 'both', construction: 'safe' };
+    const rules: GameRules = { ...DEFAULT_RULES, credits: 10000, fog: 'off', mapSize: 'large', startUnits: 'army', terrain: 'rich', power: 'full', ore: 'both', construction: 'safe' };
     const setup: SlotSetting[] = ['open', 'ai', ...Array<SlotSetting>(7).fill('closed')];
     const a = client();
     a.create('Alice', rules, setup);
@@ -522,5 +525,121 @@ describe('spectators', () => {
     b2.net.rejoin(a.net.code, token);
     await until(() => !!b2.info && b2.chat.length === 2);
     expect(b2.chat).toEqual(b.chat);
+  });
+});
+
+describe('lobby: ready check, handicap and map', () => {
+  /** Host Alice, joined Bob (not auto-ready), slot 2 AI. */
+  async function lobbyOf() {
+    const a = client();
+    a.create('Alice', DEFAULT_RULES, ['open', 'ai', ...Array<SlotSetting>(7).fill('closed')]);
+    await until(() => a.net.slot === 0 && a.lobby[2]?.kind === 'ai');
+    const b = client();
+    b.autoReady = false;
+    b.net.join(a.net.code, 'Bob');
+    await until(() => b.net.slot === 1 && a.lobby[1]?.kind === 'human');
+    return { a, b };
+  }
+
+  it('only starts once every other player is ready, and un-readies them when the rules change', async () => {
+    const { a, b } = await lobbyOf();
+    expect(a.lobby[1].ready).toBe(false);
+    a.net.start();
+    await until(() => a.errors.length > 0);
+    expect(a.errors[0]).toMatch(/Waiting for Bob/);
+    expect(server.rooms.get(a.net.code)!.phase).toBe('lobby');
+
+    b.net.setReady(true);
+    await until(() => a.lobby[1].ready);
+    // The host is never asked, and AIs always count as ready.
+    expect(a.lobby[0].ready).toBe(true);
+    expect(a.lobby[2].ready).toBe(true);
+
+    // New rules need agreeing to again.
+    a.net.setRules({ ...DEFAULT_RULES, credits: 5000 });
+    await until(() => !a.lobby[1].ready);
+    a.net.setRules({ ...DEFAULT_RULES, credits: 5000 });
+    b.net.setReady(true);
+    await until(() => a.lobby[1].ready);
+    a.net.start();
+    await until(() => !!a.info && !!b.info);
+  });
+
+  it('drops the ready flag when a player leaves, and nobody else can set it for them', async () => {
+    const { a, b } = await lobbyOf();
+    a.net.setReady(true);
+    b.net.setReady(true);
+    await until(() => a.lobby[1].ready);
+    const token = b.net.token;
+    b.net.close();
+    await until(() => !a.lobby[1].connected);
+    expect(a.lobby[1].ready).toBe(false);
+    const b2 = client();
+    b2.autoReady = false;
+    b2.net.rejoin(a.net.code, token);
+    await until(() => b2.net.slot === 1);
+    expect(a.lobby[1].ready).toBe(false);
+  });
+
+  it('lets only the host set handicaps, which carry into the match', async () => {
+    const { a, b } = await lobbyOf();
+    b.net.setHandicap(1, 140);
+    a.net.setHandicap(1, 60);
+    a.net.setHandicap(0, 140);
+    a.net.setHandicap(2, 99 as number);
+    await until(() => a.lobby[1].handicap === 60 && a.lobby[0].handicap === 140);
+    expect(a.lobby[2].handicap).toBe(100);
+    b.net.setReady(true);
+    await until(() => a.lobby[1].ready);
+    a.net.start();
+    await until(() => !!a.info && !!b.info);
+    expect(b.info!.players.map((p) => p.handicap)).toEqual([140, 60, 100]);
+    expect(b.world!.players.map((p) => p.credits)).toEqual([DEFAULT_RULES.credits * 1.4, DEFAULT_RULES.credits * 0.6, DEFAULT_RULES.credits]);
+    const room = server.rooms.get(a.net.code)!;
+    await runTicks(room, 200, a, b);
+    expect(stateHash(b.world!)).toBe(room.serverHash);
+  });
+
+  it('plays a fixed map seed from the rules, and a random one when the seed is 0', async () => {
+    const fixed = { ...DEFAULT_RULES, seed: 4711, symmetry: 'mirror' as const, harvesters: 'smart' as const, power: 'off' as const };
+    const a = client();
+    a.create('Alice', fixed, ['ai', ...Array<SlotSetting>(8).fill('closed')]);
+    await until(() => a.net.slot === 0);
+    a.net.start();
+    await until(() => !!a.info);
+    expect(a.info!.seed).toBe(4711);
+    expect(a.info!.rules).toEqual(fixed);
+    const room = server.rooms.get(a.net.code)!;
+    await runTicks(room, 300, a);
+    expect(stateHash(a.world!)).toBe(room.serverHash);
+
+    const r = client();
+    r.create('Rob', DEFAULT_RULES, ['ai', ...Array<SlotSetting>(8).fill('closed')]);
+    await until(() => r.net.slot === 0);
+    r.net.start();
+    await until(() => !!r.info);
+    expect(r.info!.seed).not.toBe(0);
+  });
+
+  it('shares credits between allies through the server', async () => {
+    const { a, b } = await lobbyOf();
+    a.net.setTeam(0, 1);
+    a.net.setTeam(1, 1);
+    a.net.setTeam(2, 2);
+    await until(() => a.lobby[1].team === 1 && a.lobby[2].team === 2);
+    b.net.setReady(true);
+    await until(() => a.lobby[1].ready);
+    a.net.start();
+    await until(() => !!a.info && !!b.info);
+    const room = server.rooms.get(a.net.code)!;
+    a.net.send(0, { t: 'giveCredits', to: 1, amount: 700 });
+    a.net.send(0, { t: 'giveCredits', to: 2, amount: 700 });
+    await new Promise((r) => setTimeout(r, 50));
+    await runTicks(room, 5, a, b);
+    expect(b.world!.players[1].credits).toBe(DEFAULT_RULES.credits + 700);
+    // Only the ally's $700 left the host's account; the enemy AI's gift was refused.
+    expect(b.world!.players[0].credits).toBe(DEFAULT_RULES.credits - 700);
+    expect(stateHash(a.world!)).toBe(room.serverHash);
+    expect(stateHash(b.world!)).toBe(room.serverHash);
   });
 });

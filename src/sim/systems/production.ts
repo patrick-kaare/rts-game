@@ -30,6 +30,16 @@ export function isLowPower(p: Player): boolean {
   return p.powerUsed > p.powerProduced;
 }
 
+/** Whether a shortage has any effect under the match's power rule. */
+export function powerMatters(world: World): boolean {
+  return world.rules.power !== 'off';
+}
+
+/** Low power with effects switched on: what switches defenses off and darkens the minimap. */
+export function isPowerShort(world: World, p: Player): boolean {
+  return powerMatters(world) && isLowPower(p);
+}
+
 /** Lowest efficiency under full power rules, however big the shortfall. */
 export const MIN_POWER_EFFICIENCY = 25;
 
@@ -38,7 +48,7 @@ export const MIN_POWER_EFFICIENCY = 25;
  * low power; full rules scale it with produced / used, down to MIN_POWER_EFFICIENCY.
  */
 export function powerEfficiency(world: World, p: Player): number {
-  if (!isLowPower(p)) return 100;
+  if (world.rules.power === 'off' || !isLowPower(p)) return 100;
   if (world.rules.power === 'basic') return 50;
   return Math.max(MIN_POWER_EFFICIENCY, Math.floor((p.powerProduced * 100) / p.powerUsed));
 }
@@ -58,7 +68,7 @@ export function canBuild(world: World, owner: number, item: ItemType): boolean {
 
 /** Progress per tick for the player's production and construction: build speed scaled by power efficiency. */
 export function buildStep(world: World, p: Player): number {
-  return Math.floor((DIFFICULTY[p.difficulty].build * 2 * powerEfficiency(world, p)) / 100);
+  return Math.floor((((DIFFICULTY[p.difficulty].build * p.handicap) / 100) * 2 * powerEfficiency(world, p)) / 100);
 }
 
 export function updateProduction(world: World): void {

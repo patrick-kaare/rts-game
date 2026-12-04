@@ -40,6 +40,10 @@ export interface SlotInfo {
   difficulty: Difficulty;
   /** The host (slot 0) watches instead of playing. */
   spectator: boolean;
+  /** Percent, 100 = none. */
+  handicap: number;
+  /** Humans only: agrees to the current rules. The host starts the game once every other player is ready. */
+  ready: boolean;
 }
 
 /** A participant in a running match; the array index is the sim player id. */
@@ -49,6 +53,7 @@ export interface MatchPlayer {
   team: number;
   /** Always Normal for humans. */
   difficulty: Difficulty;
+  handicap: number;
 }
 
 /**
@@ -87,7 +92,7 @@ export type ClientMsg =
    * `teams` and `difficulties` hold every slot's setting, the host's included.
    * `spectate`: the host watches instead of playing.
    */
-  | { t: 'create'; name: string; rules: GameRules; slots: SlotSetting[]; teams: number[]; difficulties: Difficulty[]; spectate?: boolean }
+  | { t: 'create'; name: string; rules: GameRules; slots: SlotSetting[]; teams: number[]; difficulties: Difficulty[]; handicaps?: number[]; spectate?: boolean }
   | { t: 'join'; code: string; name: string }
   /** Watch a game as a spectator, in the lobby or mid-match. Takes no slot. */
   | { t: 'watch'; code: string; name: string }
@@ -98,6 +103,10 @@ export type ClientMsg =
   | { t: 'team'; index: number; team: number }
   /** Host only, in the lobby. */
   | { t: 'difficulty'; index: number; difficulty: Difficulty }
+  /** Host only, in the lobby. */
+  | { t: 'handicap'; index: number; handicap: number }
+  /** In the lobby: this seat agrees (or no longer agrees) to the current rules. */
+  | { t: 'ready'; on: boolean }
   /** Host only, in the lobby. */
   | { t: 'rules'; rules: GameRules }
   /** Host only, in the lobby: watch the match instead of playing in it. */
@@ -157,6 +166,10 @@ export function isValidCommand(c: unknown): c is Command {
       return typeof cmd.item === 'string' && Object.hasOwn(UNITS, cmd.item) && isInt(cmd.from) && cmd.from > 0;
     case 'cancelBuild':
       return isInt(cmd.id) && cmd.id > 0;
+    case 'giveCredits':
+      return isInt(cmd.to) && cmd.to >= 0 && cmd.to < SLOT_COUNT && isInt(cmd.amount) && cmd.amount > 0 && cmd.amount <= 1_000_000;
+    case 'giveUnits':
+      return isIds(cmd.ids) && isInt(cmd.to) && cmd.to >= 0 && cmd.to < SLOT_COUNT;
     case 'surrender':
       return true;
     case 'place':
@@ -192,6 +205,10 @@ export function cleanCommand(cmd: Command): Command {
       return { t: cmd.t, item: cmd.item, from: cmd.from };
     case 'cancelBuild':
       return { t: 'cancelBuild', id: cmd.id };
+    case 'giveCredits':
+      return { t: 'giveCredits', to: cmd.to, amount: cmd.amount };
+    case 'giveUnits':
+      return { t: 'giveUnits', ids: [...cmd.ids], to: cmd.to };
     case 'surrender':
       return { t: 'surrender' };
     case 'place':

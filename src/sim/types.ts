@@ -13,14 +13,14 @@ export type Armor = 'infantry' | 'vehicle' | 'building';
 
 export const Terrain = { Grass: 0, Rock: 1, Water: 2, Forest: 3, Road: 4, Bridge: 5 } as const;
 
-export type HarvestState = 'seek' | 'toOre' | 'mining' | 'toRefinery' | 'unloading';
+export type HarvestState = 'seek' | 'toOre' | 'mining' | 'toRefinery' | 'unloading' | 'flee';
 
 export type Order =
   | { t: 'idle' }
   | { t: 'move'; x: number; y: number }
   | { t: 'attackMove'; x: number; y: number }
   | { t: 'attack'; target: number }
-  | { t: 'harvest'; state: HarvestState; tx: number; ty: number; refinery: number };
+  | { t: 'harvest'; state: HarvestState; tx: number; ty: number; refinery: number; /** Smart harvesters: stay clear of danger until this tick. */ until?: number };
 
 /**
  * A single flat entity shape for both units and buildings keeps the state
@@ -105,6 +105,8 @@ export interface Player {
   /** Players on the same team are allies. Players without a lobby team get a team of their own. */
   team: number;
   difficulty: Difficulty;
+  /** Lobby handicap in percent (100 = none): scales starting credits, build speed and harvest income. */
+  handicap: number;
   stats: PlayerStats;
   /** Top-left tile of the starting construction yard. */
   startX: number;
@@ -126,6 +128,10 @@ export type Command =
   | { t: 'place'; item: BuildingType; x: number; y: number; x2?: number; y2?: number }
   /** Abort an own structure that is still under construction, refunding its cost. */
   | { t: 'cancelBuild'; id: number }
+  /** Send credits to a living ally. */
+  | { t: 'giveCredits'; to: number; amount: number }
+  /** Hand units over to a living ally. They become the ally's, with no orders. */
+  | { t: 'giveUnits'; ids: number[]; to: number }
   /** Give up: the player is out and everything they own is removed. */
   | { t: 'surrender' };
 

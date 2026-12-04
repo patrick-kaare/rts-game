@@ -12,7 +12,7 @@ import { applyCommand } from './sim/commands';
 import { stateHash } from './sim/hash';
 import type { GameRules } from './sim/rules';
 import { stepWorld } from './sim/step';
-import { TICK_MS, TILE, type Command, type World } from './sim/types';
+import { TICK_MS, TILE, type Command, type PlayerCommand, type World } from './sim/types';
 import { areAllies, createWorld } from './sim/world';
 import { ChatBox, chatColor } from './ui/chat';
 import { Sidebar } from './ui/sidebar';
@@ -100,7 +100,7 @@ export class Game {
     this.players = players;
     this.connected = this.players.map(() => true);
     this.chat.show(false);
-    const world = createWorld(seed, players.length, rules, players.map((p) => p.team), players.map((p) => p.difficulty));
+    const world = createWorld(seed, players.length, rules, players.map((p) => p.team), players.map((p) => p.difficulty), players.map((p) => p.handicap));
     this.begin(world, spectator ? -1 : LOCAL_PLAYER);
     this.ais = this.players.flatMap((p, id) => (p.ai ? [new AIController(id, transport)] : []));
   }
@@ -119,7 +119,7 @@ export class Game {
     this.chat.setMessages(net.chatLog);
     this.chat.spectators = info.you < 0;
     this.chat.canAllies = (info.players[info.you]?.team ?? 0) > 0;
-    this.chat.onSend = (text, allies) => net.chat(text, allies);
+    this.chat.onSend = (text, allies) => this.sendChat(net, text, allies);
     net.onChat = (msg) => (msg ? this.chat.add(msg) : this.chat.setMessages(net.chatLog));
     this.chat.show(true);
     // Messages keep arriving in hidden tabs, so run the sim on them too.
@@ -127,7 +127,7 @@ export class Game {
       if (performance.now() - this.lastFrame > BACKGROUND_AFTER_MS) this.pump(BACKGROUND_BUDGET_MS);
     };
     const { seed, players, rules } = info;
-    this.begin(createWorld(seed, players.length, rules, players.map((p) => p.team), players.map((p) => p.difficulty)), info.you);
+    this.begin(createWorld(seed, players.length, rules, players.map((p) => p.team), players.map((p) => p.difficulty), players.map((p) => p.handicap)), info.you);
   }
 
   private begin(world: World, you: number) {
@@ -149,6 +149,71 @@ export class Game {
     this.desyncTick = -1;
     this.overlayEl.hidden = true;
     this.centerOnBase();
+  }
+
+  /** A line only this player sees, in the chat panel (online). */
+  private notice(text: string) {
+    this.chat.add({ slot: -1, player: -1, name: 'Game', text, allies: false, spectator: false });
+  }
+
+  /** Chat lines starting with / are commands: `/give <amount> <player>` and `/send <player>` (the selected units). Anything else is just chat. */
+  private sendChat(net: NetTransport, text: string, allies: boolean) {
+    if (!text.startsWith('/') || !this.chatCommand(text.slice(1).trim())) net.chat(text, allies);
+  }
+
+  private chatCommand(line: string): boolean {
+    const [name, ...args] = line.split(/\s+/);
+    if (name !== 'give' && name !== 'send') return false;
+    const me = this.state.localPlayer;
+    if (me < 0) {
+      this.notice('Spectators have nothing to send.');
+      return true;
+    }
+    const world = this.world;
+    const allies = world.players.filter((p) => p.id !== me && !p.defeated && areAllies(world, p.id, me));
+    const usage = name === 'give' ? 'Usage: /give <amount> <player>' : 'Usage: /send <player> (sends the selected units)';
+    // The amount is the one number-only word; the rest is the player, by name (the start of it is enough) or by number.
+    const amountAt = name === 'give' ? args.findIndex((a) => /^\d+$/.test(a)) : -1;
+    if (name === 'give' && amountAt < 0) {
+      this.notice(usage);
+      return true;
+    }
+    const who = args.filter((_, i) => i !== amountAt).join(' ').toLowerCase();
+    const nameOf = (id: number) => this.players[id]?.name ?? `Player ${id + 1}`;
+    const target =
+      allies.find((p) => String(p.id + 1) === who) ??
+      allies.find((p) => nameOf(p.id).toLowerCase() === who) ??
+      allies.find((p) => who && nameOf(p.id).toLowerCase().startsWith(who));
+    if (!target) {
+      this.notice(allies.length ? `${usage}. Allies: ${allies.map((p) => nameOf(p.id)).join(', ')}.` : 'You have no living allies.');
+      return true;
+    }
+    if (name === 'give') {
+      const amount = Math.min(Number(args[amountAt]), world.players[me].credits);
+      if (amount <= 0) this.notice('Nothing to send.');
+      else {
+        this.send({ t: 'giveCredits', to: target.id, amount });
+        this.notice(`Sending $${amount} to ${nameOf(target.id)}.`);
+      }
+    } else {
+      const ids = [...this.state.selection].filter((id) => world.entities.get(id)?.kind === 'unit');
+      if (!ids.length) this.notice('Select some units first.');
+      else {
+        this.send({ t: 'giveUnits', ids, to: target.id });
+        this.notice(`Sending ${ids.length} unit${ids.length === 1 ? '' : 's'} to ${nameOf(target.id)}.`);
+      }
+    }
+    return true;
+  }
+
+  /** Tell the receiver when an ally sent them credits or units. */
+  private noteGift(c: PlayerCommand) {
+    const me = this.state.localPlayer;
+    const cmd = c.cmd;
+    if (!this.net || me < 0 || c.player === me || (cmd.t !== 'giveCredits' && cmd.t !== 'giveUnits') || cmd.to !== me) return;
+    if (!areAllies(this.world, c.player, me)) return;
+    const from = this.players[c.player]?.name ?? `Player ${c.player + 1}`;
+    this.notice(cmd.t === 'giveCredits' ? `${from} sent you $${cmd.amount}.` : `${from} sent you ${cmd.ids.length} unit${cmd.ids.length === 1 ? '' : 's'}.`);
   }
 
   /** Open the chat input (online only); `allies` sends to the own team only. */
@@ -268,7 +333,11 @@ export class Game {
     const local = this.transport instanceof LocalTransport ? this.transport : null;
     if (local) local.currentTick = world.tick;
     for (const ai of this.ais) ai.update(world);
-    for (const c of this.transport.take(world.tick)) applyCommand(world, c.player, c.cmd);
+    const quiet = document.hidden || this.behind() >= 4;
+    for (const c of this.transport.take(world.tick)) {
+      applyCommand(world, c.player, c.cmd);
+      if (!quiet) this.noteGift(c);
+    }
     stepWorld(world);
     if (local) local.currentTick = world.tick;
     if (this.net && world.tick % HASH_INTERVAL === 0) this.net.reportHash(world.tick, stateHash(world));
@@ -338,7 +407,7 @@ export class Game {
     const local = this.localConfig;
     if (this.online || !local) return [this.endButton()];
     return [
-      { label: 'Play again', action: () => this.startLocal((Math.random() * 2 ** 31) | 0, local.players, local.rules, local.spectator) },
+      { label: 'Play again', action: () => this.startLocal(local.rules.seed || (Math.random() * 2 ** 31) | 0, local.players, local.rules, local.spectator) },
       {
         label: 'Back to lobby',
         action: () => {
