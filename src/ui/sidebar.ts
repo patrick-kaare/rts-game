@@ -5,6 +5,7 @@ import { BUILD_MENU, PRODUCER, isBuildingType, itemBuildTicks, itemCost, itemNam
 import { canBuild, isLowPower, powerEfficiency } from '../sim/systems/production';
 import type { Entity, ItemType, QueueKind, World } from '../sim/types';
 import { buildingDef, hasBuilding, ownsBuilding, unitDef } from '../sim/world';
+import { confirmDialog } from './confirm';
 import { Minimap } from './minimap';
 
 type SectionKind = 'building' | QueueKind;
@@ -94,8 +95,16 @@ export class Sidebar {
     this.giveUp = document.createElement('button');
     this.giveUp.className = 'giveup';
     this.giveUp.textContent = 'Give up';
-    this.giveUp.addEventListener('click', () => {
-      if (!game.spectator && window.confirm('Give up and leave the match? All your buildings and units are lost.')) game.send({ t: 'surrender' });
+    this.giveUp.addEventListener('click', async () => {
+      if (game.spectator) return;
+      const yes = await confirmDialog({
+        title: 'Give up?',
+        message: 'You will leave the match and lose all your buildings and units.',
+        confirmText: 'Give up',
+        cancelText: 'Keep fighting',
+        danger: true,
+      });
+      if (yes && !game.spectator) game.send({ t: 'surrender' });
     });
     el.append(this.giveUp);
   }
