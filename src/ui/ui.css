@@ -1050,3 +1050,115 @@ body {
     transform: translateY(8px) scale(0.97);
   }
 }
+
+/* ---- Motion ---- */
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+}
+
+@keyframes slide-down {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -10px);
+  }
+}
+
+@keyframes slide-left {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+}
+
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes sink-out {
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+}
+
+#lobby {
+  animation: fade-in 0.3s ease-out;
+}
+
+.lobby-box.enter,
+.chat.lobby {
+  animation: rise-in 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+#overlay {
+  animation: fade-in 0.35s ease-out;
+}
+
+#overlay .overlay-box {
+  animation: rise-in 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) 0.05s backwards;
+}
+
+#status {
+  animation: slide-down 0.25s ease-out;
+}
+
+.chat-line.new {
+  animation: slide-left 0.25s ease-out;
+}
+
+.chat.game.open {
+  animation: fade-in 0.15s ease-out;
+}
+
+.modal-backdrop.closing {
+  pointer-events: none;
+  animation: fade-out 0.15s ease-in forwards;
+}
+
+.modal-backdrop.closing .modal {
+  animation: sink-out 0.15s ease-in forwards;
+}
+
+.players,
+.spectate,
+.info {
+  animation: fade-in 0.2s ease-out;
+}
+
+button,
+select,
+input {
+  transition:
+    background-color 0.15s,
+    border-color 0.15s,
+    box-shadow 0.15s,
+    color 0.15s,
+    filter 0.15s,
+    transform 0.15s,
+    opacity 0.15s;
+}
+
+button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    transition-duration: 0.01ms !important;
+  }
+}

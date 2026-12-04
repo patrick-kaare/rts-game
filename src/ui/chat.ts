@@ -168,6 +168,7 @@ export class ChatBox {
       if (fresh) setTimeout(() => row.classList.add('old'), FADE_MS);
       else row.classList.add('old');
     }
+    if (fresh) row.classList.add('new');
     this.list.append(row);
     while (this.list.childElementCount > CHAT_HISTORY) this.list.firstElementChild!.remove();
     if (atBottom || fresh) this.list.scrollTop = this.list.scrollHeight;

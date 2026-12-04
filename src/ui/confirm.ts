@@ -34,10 +34,16 @@ export function confirmDialog(opts: ConfirmOptions): Promise<boolean> {
     box.append(title, message, buttons);
     backdrop.append(box);
 
+    let closed = false;
     const close = (result: boolean) => {
+      if (closed) return;
+      closed = true;
       window.removeEventListener('keydown', onKey, true);
-      backdrop.remove();
       resolve(result);
+      // Fade out, then drop it. Fall back to a timer if animations are off.
+      backdrop.classList.add('closing');
+      backdrop.addEventListener('animationend', () => backdrop.remove(), { once: true });
+      setTimeout(() => backdrop.remove(), 250);
     };
     // Capture phase: keep game hotkeys (WASD, etc.) from firing while the dialog is open.
     const onKey = (ev: KeyboardEvent) => {

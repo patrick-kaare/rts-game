@@ -141,6 +141,8 @@ export class Lobby {
   /** The offline lobby while it is moving to the server, restored if that fails. */
   private pendingLocal: SlotInfo[] | null = null;
   private boxEl: HTMLDivElement | null = null;
+  /** Which screen the box shows, to animate only when it changes. */
+  private screen = '';
   /** Online lobbies only. Lives outside the box, so re-rendering the box keeps the draft and focus. */
   private chat = new ChatBox('lobby', chatColor);
 
@@ -235,7 +237,7 @@ export class Lobby {
   }
 
   private renderMenu(code: string, error = '') {
-    const box = this.box();
+    const box = this.box('menu');
     this.chat.show(false);
     const name = input('Your name', store.get(NAME_KEY) ?? '');
     name.maxLength = 20;
@@ -294,7 +296,7 @@ export class Lobby {
   }
 
   private renderMessage(text: string) {
-    const box = this.box();
+    const box = this.box('message');
     this.chat.show(false);
     box.append(h('h1', 'Shape RTS'), p(text));
     box.append(row(button('Cancel', () => (this.pendingLocal ? this.stayLocal() : this.leave()), 'secondary')));
@@ -306,7 +308,7 @@ export class Lobby {
     // -1 for someone who joined with Watch.
     const you = net ? net.slot : 0;
     const isHost = you === 0;
-    const box = this.box();
+    const box = this.box('room');
     if (net) {
       const link = new URL(location.href);
       link.search = `?room=${net.code}`;
@@ -528,11 +530,13 @@ export class Lobby {
     this.hooks.playLocal((Math.random() * 2 ** 31) | 0, players, { ...this.rules }, spectator);
   }
 
-  /** A fresh, empty lobby box. */
-  private box(): HTMLDivElement {
+  /** A fresh, empty lobby box. Only a change of screen animates in; re-rendering the same one stays still. */
+  private box(screen: string): HTMLDivElement {
     this.boxEl?.remove();
     const box = document.createElement('div');
     box.className = 'lobby-box';
+    if (screen !== this.screen) box.classList.add('enter');
+    this.screen = screen;
     this.el.prepend(box);
     this.boxEl = box;
     return box;
