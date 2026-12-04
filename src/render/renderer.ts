@@ -270,7 +270,11 @@ export class Renderer {
       const y = e.ty * TILE_PX;
       const w = e.w * TILE_PX;
       const h = e.h * TILE_PX;
-      if (selected) this.brackets(o, x, y, w, h);
+      if (selected) {
+        const weapon = buildingDef(e).weapon;
+        if (weapon && e.build < 0) this.rangeCircle(o, e.x * S, e.y * S, weapon.range * S, TEAM[e.owner].light, isOffline(world, e));
+        this.brackets(o, x, y, w, h);
+      }
       if (e.build >= 0) {
         // Under construction: a progress bar across the footprint.
         const frac = e.build / itemProgressTotal(e.type as BuildingType);
@@ -360,6 +364,22 @@ export class Renderer {
     g.poly([x1, y1 - 12, x1 + 8, y1 - 9, x1, y1 - 6]).fill(COLORS.rally);
   }
 
+  /** How far a defense can shoot: a soft disc with a dashed rim. Greyed out when the defense is offline. */
+  private rangeCircle(g: Graphics, cx: number, cy: number, r: number, color: number, offline: boolean) {
+    const c = offline ? 0x9aa1ab : color;
+    g.circle(cx, cy, r).fill({ color: c, alpha: offline ? 0.04 : 0.07 });
+    // Dashed rim: short arcs around the circle.
+    const dashes = Math.max(24, Math.round((2 * Math.PI * r) / 14));
+    const step = (Math.PI * 2) / dashes;
+    for (let k = 0; k < dashes; k++) {
+      const a = k * step;
+      // Start each dash at its own first point; arc() would otherwise join it to the previous pen position.
+      g.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r)
+        .arc(cx, cy, r, a, a + step * 0.55)
+        .stroke({ width: 1.5, color: c, alpha: offline ? 0.35 : 0.75 });
+    }
+  }
+
   private brackets(g: Graphics, x: number, y: number, w: number, h: number) {
     const l = 9;
     const st = { width: 2, color: 0xffffff };
@@ -411,6 +431,7 @@ export class Renderer {
     }
     const ok = canPlace(this.world, state.localPlayer, state.placing, tx, ty);
     const g = this.overlay;
+    if (def.weapon) this.rangeCircle(g, (tx + def.w / 2) * TILE_PX, (ty + def.h / 2) * TILE_PX, def.weapon.range * S, TEAM[state.localPlayer].light, false);
     for (let y = ty; y < ty + def.h; y++) {
       for (let x = tx; x < tx + def.w; x++) {
         const good = ok || tileBuildable(this.world, x, y);
