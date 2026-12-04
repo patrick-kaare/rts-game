@@ -8,14 +8,36 @@ import { isLowPower } from '../sim/systems/production';
 import { TILE, Terrain, type BuildingType, type Entity, type SimEvent, type World } from '../sim/types';
 import { areAllies, buildingDef } from '../sim/world';
 import { Effects } from './effects';
-import { COLORS, TEAM, hpColor } from './palette';
-import { drawBuilding, drawHarvester, drawJeep, drawRifleman, drawTank } from './shapes';
+import { COLORS, TEAM, hpColor, mix, shade } from './palette';
+import { drawBuilding, drawBuildingShadow, drawHarvester, drawJeep, drawRifleman, drawTank, drawUnitShadow } from './shapes';
 
 /** Tiles of solid fog drawn around the map, so its edge never shows a seam. */
 const FOG_MARGIN = 2;
 
 /** Ore is drawn in square chunks of this many tiles, so mining only redraws what changed. */
 const ORE_CHUNK = 16;
+
+/** Cheap deterministic hash of a tile and a salt, in [0, 1). */
+function hash(x: number, y: number, k = 0): number {
+  let n = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(k, 1274126177)) | 0;
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+/** Smooth value noise in [0, 1), so grass and moss form soft patches instead of per-tile speckle. */
+function noise(x: number, y: number, k = 0): number {
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const fx = x - x0;
+  const fy = y - y0;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const a = hash(x0, y0, k);
+  const b = hash(x0 + 1, y0, k);
+  const c = hash(x0, y0 + 1, k);
+  const d = hash(x0 + 1, y0 + 1, k);
+  return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+}
 
 /** Sim units → pixels. */
 const S = TILE_PX / TILE;
@@ -48,6 +70,7 @@ export class Renderer {
   private oreChunks: Graphics[] = [];
   /** Dots last drawn per tile; a chunk is redrawn when any of its tiles changes. */
   private oreDots = new Uint8Array(0);
+  private shadows = new Graphics();
   private groundFx = new Graphics();
   private buildings = new Graphics();
   private units = new Graphics();
@@ -77,7 +100,7 @@ export class Renderer {
     this.fogImage = this.fogCtx.createImageData(64, 64);
     this.fogTexture = Texture.from(this.fogCanvas, true);
     this.fogSprite = new Sprite(this.fogTexture);
-    this.root.addChild(this.terrain, this.ore, this.groundFx, this.buildings, this.units, this.effectsG, this.fogSprite, this.overlay);
+    this.root.addChild(this.terrain, this.ore, this.shadows, this.groundFx, this.buildings, this.units, this.effectsG, this.fogSprite, this.overlay);
     app.stage.addChild(this.root, this.screen);
   }
 
@@ -196,14 +219,17 @@ export class Renderer {
 
     // Buildings: own and allied ones live, enemy ones from memory (last seen state).
     const b = this.buildings.clear();
+    const sh = this.shadows.clear();
     for (const e of world.entities.values()) {
       if (e.kind !== 'building' || !this.friendly(e.owner)) continue;
+      drawBuildingShadow(sh, e.type, e.tx * TILE_PX, e.ty * TILE_PX, e.w, e.h);
       drawBuilding(b, e.type, e.tx * TILE_PX, e.ty * TILE_PX, e.w, e.h, TEAM[e.owner], e.build >= 0 || isOffline(world, e), aimOf(e));
       if (e.build >= 0) this.drawScaffold(b, e);
     }
     for (const r of this.remembered.values()) {
       const live = world.entities.get(r.id);
       const seen = live && this.buildingVisible(live);
+      drawBuildingShadow(sh, r.type, r.tx * TILE_PX, r.ty * TILE_PX, r.w, r.h);
       drawBuilding(b, r.type, r.tx * TILE_PX, r.ty * TILE_PX, r.w, r.h, TEAM[r.owner], !seen || isOffline(world, live), seen ? aimOf(live) : undefined);
     }
 
@@ -221,6 +247,7 @@ export class Renderer {
       const team = TEAM[e.owner];
       const facing = Math.atan2(e.fy, e.fx);
       const aim = e.targetId ? Math.atan2(e.ay, e.ax) : facing;
+      drawUnitShadow(sh, e.type, x, y, facing);
       if (e.type === 'rifleman') drawRifleman(u, x, y, aim, team);
       else if (e.type === 'jeep') drawJeep(u, x, y, facing, aim, team);
       else if (e.type === 'tank') drawTank(u, x, y, facing, aim, team);
@@ -228,7 +255,10 @@ export class Renderer {
 
       const selected = state.selection.has(e.id);
       const r = e.type === 'rifleman' ? 8 : e.type === 'jeep' ? 11 : 15;
-      if (selected) o.circle(x, y, r + 1).stroke({ width: 1.5, color: 0xffffff, alpha: 0.9 });
+      if (selected) {
+        o.ellipse(x, y + 1, r + 2, r * 0.85 + 2).fill({ color: team.main, alpha: 0.14 });
+        o.ellipse(x, y + 1, r + 2, r * 0.85 + 2).stroke({ width: 1.5, color: team.light, alpha: 0.95 });
+      }
       if (selected || state.hovered === e.id) this.healthBar(o, x - r, y - r - 6, r * 2, e.hp / e.maxHp);
     }
 
@@ -244,8 +274,11 @@ export class Renderer {
       if (e.build >= 0) {
         // Under construction: a progress bar across the footprint.
         const frac = e.build / itemProgressTotal(e.type as BuildingType);
-        o.rect(x + 3, y + h / 2 - 4, w - 6, 8).fill(0x000000);
-        o.rect(x + 4, y + h / 2 - 3, Math.max(0, (w - 8) * frac), 6).fill(0x38bdf8);
+        o.roundRect(x + 3, y + h / 2 - 5, w - 6, 10, 4).fill({ color: 0x05070a, alpha: 0.85 }).stroke({ width: 1, color: 0x3a4554 });
+        if (frac > 0) {
+          o.roundRect(x + 5, y + h / 2 - 3, Math.max(3, (w - 10) * frac), 6, 3).fill(0x38bdf8);
+          o.roundRect(x + 5, y + h / 2 - 3, Math.max(3, (w - 10) * frac), 2.5, 2).fill({ color: 0xffffff, alpha: 0.35 });
+        }
       }
       if (selected && e.owner === me && e.rallyX >= 0) this.rallyLine(o, x + w / 2, y + h, e.rallyX, e.rallyY);
       // Scaffolds start at 10% health: that is construction, not damage, so no hp bar, smoke or fire.
@@ -311,8 +344,11 @@ export class Renderer {
   }
 
   private healthBar(g: Graphics, x: number, y: number, w: number, frac: number) {
-    g.rect(x, y, w, 4).fill(0x000000);
-    g.rect(x + 1, y + 1, Math.max(0, (w - 2) * frac), 2).fill(hpColor(frac));
+    g.roundRect(x - 0.5, y - 0.5, w + 1, 5, 2.5).fill({ color: 0x05070a, alpha: 0.85 }).stroke({ width: 1, color: 0x000000, alpha: 0.6 });
+    if (frac > 0) {
+      g.roundRect(x + 1, y + 1, Math.max(2, (w - 2) * frac), 2, 1).fill(hpColor(frac));
+      g.roundRect(x + 1, y + 1, Math.max(2, (w - 2) * frac), 1, 0.5).fill({ color: 0xffffff, alpha: 0.35 });
+    }
   }
 
   /** Line from a producer's exit to its rally point, with a small flag there. */
@@ -325,8 +361,9 @@ export class Renderer {
   }
 
   private brackets(g: Graphics, x: number, y: number, w: number, h: number) {
-    const l = 8;
+    const l = 9;
     const st = { width: 2, color: 0xffffff };
+    g.rect(x, y, w, h).fill({ color: 0xffffff, alpha: 0.05 });
     g.moveTo(x, y + l).lineTo(x, y).lineTo(x + l, y).stroke(st);
     g.moveTo(x + w - l, y).lineTo(x + w, y).lineTo(x + w, y + l).stroke(st);
     g.moveTo(x, y + h - l).lineTo(x, y + h).lineTo(x + l, y + h).stroke(st);
@@ -414,53 +451,113 @@ export class Renderer {
     const g = this.terrain.clear();
     const at = (x: number, y: number) => (x < 0 || y < 0 || x >= world.w || y >= world.h ? -1 : world.terrain[y * world.w + x]);
     const isRoad = (t: number) => t === Terrain.Road || t === Terrain.Bridge;
+    const isWater = (t: number) => t === Terrain.Water;
+    const isLand = (t: number) => t >= 0 && t !== Terrain.Water;
     const trees: [number, number, number, number][] = [];
+    // Thin strokes are gathered per colour and drawn in one path each.
+    const tuftsDark: number[] = [];
+    const tuftsLight: number[] = [];
+    const pebblesDark: number[] = [];
+    const pebblesLight: number[] = [];
+    const ripples: number[] = [];
+    const foam: number[] = [];
+    const specks: [number, number, number][] = [];
+
     for (let y = 0; y < world.h; y++) {
       for (let x = 0; x < world.w; x++) {
         const i = y * world.w + x;
         const t = world.terrain[i];
         const px = x * TILE_PX;
         const py = y * TILE_PX;
-        if (t === Terrain.Grass) {
-          g.rect(px, py, TILE_PX, TILE_PX).fill(COLORS.grass[(x * 7 + y * 13 + ((x * y) % 5)) % 3]);
+        if (t === Terrain.Grass || t === Terrain.Forest) {
+          // Soft patches of lighter and darker grass from two noise scales.
+          const n = noise(x * 0.18, y * 0.18) * 0.65 + noise(x * 0.55, y * 0.55, 1) * 0.35;
+          const base = t === Terrain.Forest ? COLORS.forestFloor : mix(COLORS.grassDark, COLORS.grassLight, n);
+          g.rect(px, py, TILE_PX, TILE_PX).fill(base);
+          if (t === Terrain.Grass) {
+            const blades = 3 + Math.floor(hash(x, y, 2) * 3);
+            for (let k = 0; k < blades; k++) {
+              const bx = px + 3 + hash(x, y, 3 + k) * (TILE_PX - 6);
+              const by = py + 5 + hash(x, y, 9 + k) * (TILE_PX - 8);
+              const lean = (hash(x, y, 15 + k) - 0.5) * 3;
+              const list = hash(x, y, 21 + k) > 0.5 ? tuftsLight : tuftsDark;
+              list.push(bx, by, bx + lean, by - 3 - hash(x, y, 27 + k) * 2);
+            }
+            if (hash(x, y, 33) > 0.9) specks.push([px + 4 + hash(x, y, 34) * 24, py + 4 + hash(x, y, 35) * 24, hash(x, y, 36) > 0.5 ? 0xe9e4a8 : 0xd9c3e8]);
+          }
         } else if (t === Terrain.Rock) {
-          g.rect(px, py, TILE_PX, TILE_PX).fill(COLORS.rock);
-          const h = (x * 31 + y * 17) % 4;
-          g.poly([px + 6 + h, py + 20, px + 14, py + 8 + h, px + 24 - h, py + 18]).fill(COLORS.rockEdge);
+          const tone = hash(x, y, 4) * 0.12;
+          g.rect(px, py, TILE_PX, TILE_PX).fill(shade(COLORS.rock, tone - 0.06));
+          const h = Math.floor(hash(x, y, 5) * 4);
+          // Faceted boulders: a lit face on the upper left, a shaded one below.
+          g.poly([px + 4, py + 22, px + 9 + h, py + 7, px + 20, py + 10, px + 27 - h, py + 24]).fill(COLORS.rockEdge);
+          g.poly([px + 4, py + 22, px + 9 + h, py + 7, px + 17, py + 12, px + 13, py + 22]).fill(COLORS.rockLight);
+          g.poly([px + 17, py + 12, px + 20, py + 10, px + 27 - h, py + 24, px + 18, py + 24]).fill({ color: 0x000000, alpha: 0.18 });
           // Cliff face: a shadow where the rock drops down to open ground below or to the right.
           const open = (t2: number) => t2 >= 0 && t2 !== Terrain.Rock;
-          if (open(at(x, y + 1))) g.rect(px, py + TILE_PX - 6, TILE_PX, 6).fill(COLORS.rockShadow);
+          if (open(at(x, y + 1))) {
+            g.rect(px, py + TILE_PX - 7, TILE_PX, 7).fill(COLORS.rockShadow);
+            g.rect(px, py + TILE_PX - 9, TILE_PX, 2).fill({ color: COLORS.rockShadow, alpha: 0.4 });
+          }
           if (open(at(x + 1, y))) g.rect(px + TILE_PX - 4, py, 4, TILE_PX).fill({ color: COLORS.rockShadow, alpha: 0.8 });
+          if (open(at(x, y - 1))) g.rect(px, py, TILE_PX, 2).fill({ color: 0xffffff, alpha: 0.14 });
+          if (open(at(x - 1, y))) g.rect(px, py, 2, TILE_PX).fill({ color: 0xffffff, alpha: 0.1 });
         } else if (t === Terrain.Water) {
-          g.rect(px, py, TILE_PX, TILE_PX).fill(COLORS.water);
-          if ((x + y * 3) % 4 === 0) g.moveTo(px + 6, py + 16).lineTo(px + 14, py + 13).lineTo(px + 22, py + 16).stroke({ width: 1, color: COLORS.waterEdge });
+          // Shallows where the water meets land, deeper further out.
+          let near = 0;
+          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && isLand(at(x + dx, y + dy))) near++;
+          const depth = Math.min(1, near / 3);
+          const wave = noise(x * 0.3, y * 0.3, 7);
+          g.rect(px, py, TILE_PX, TILE_PX).fill(mix(mix(COLORS.waterDeep, COLORS.water, wave), COLORS.waterShallow, depth * 0.8));
+          if ((x * 3 + y * 5) % 3 === 0) {
+            const ry = py + 8 + hash(x, y, 6) * 16;
+            ripples.push(px + 5, ry + 2, px + 12, ry, px + 20, ry + 2, px + 27, ry);
+          }
+          // Foam along every edge that touches land.
+          if (isLand(at(x, y - 1))) foam.push(px, py + 1.5, px + TILE_PX, py + 1.5);
+          if (isLand(at(x, y + 1))) foam.push(px, py + TILE_PX - 1.5, px + TILE_PX, py + TILE_PX - 1.5);
+          if (isLand(at(x - 1, y))) foam.push(px + 1.5, py, px + 1.5, py + TILE_PX);
+          if (isLand(at(x + 1, y))) foam.push(px + TILE_PX - 1.5, py, px + TILE_PX - 1.5, py + TILE_PX);
         } else if (t === Terrain.Bridge) {
           // Planks run across the direction of travel; rails along the sides facing water.
           const horizontal = isRoad(at(x - 1, y)) || isRoad(at(x + 1, y));
+          // Shadow on the water below.
+          g.rect(px + 2, py + 3, TILE_PX, TILE_PX).fill({ color: 0x000000, alpha: 0.2 });
           g.rect(px, py, TILE_PX, TILE_PX).fill(COLORS.bridge);
           for (let k = 4; k < TILE_PX; k += 6) {
             if (horizontal) g.rect(px + k, py, 1.5, TILE_PX).fill(COLORS.bridgePlank);
             else g.rect(px, py + k, TILE_PX, 1.5).fill(COLORS.bridgePlank);
           }
           if (horizontal) {
-            if (!isRoad(at(x, y - 1))) g.rect(px, py, TILE_PX, 3).fill(COLORS.bridgeRail);
+            if (!isRoad(at(x, y - 1))) {
+              g.rect(px, py, TILE_PX, 3).fill(COLORS.bridgeRail);
+              g.rect(px, py, TILE_PX, 1).fill({ color: 0xffffff, alpha: 0.2 });
+            }
             if (!isRoad(at(x, y + 1))) g.rect(px, py + TILE_PX - 3, TILE_PX, 3).fill(COLORS.bridgeRail);
           } else {
-            if (!isRoad(at(x - 1, y))) g.rect(px, py, 3, TILE_PX).fill(COLORS.bridgeRail);
+            if (!isRoad(at(x - 1, y))) {
+              g.rect(px, py, 3, TILE_PX).fill(COLORS.bridgeRail);
+              g.rect(px, py, 1, TILE_PX).fill({ color: 0xffffff, alpha: 0.2 });
+            }
             if (!isRoad(at(x + 1, y))) g.rect(px + TILE_PX - 3, py, 3, TILE_PX).fill(COLORS.bridgeRail);
           }
         } else if (t === Terrain.Road) {
-          g.rect(px, py, TILE_PX, TILE_PX).fill(COLORS.road);
+          g.rect(px, py, TILE_PX, TILE_PX).fill(mix(COLORS.road, COLORS.roadLight, noise(x * 0.4, y * 0.4, 8) * 0.6));
           const edge = (x2: number, y2: number) => {
             const n = at(x2, y2);
             return n >= 0 && !isRoad(n);
           };
-          if (edge(x, y - 1)) g.rect(px, py, TILE_PX, 2).fill(COLORS.roadEdge);
-          if (edge(x, y + 1)) g.rect(px, py + TILE_PX - 2, TILE_PX, 2).fill(COLORS.roadEdge);
-          if (edge(x - 1, y)) g.rect(px, py, 2, TILE_PX).fill(COLORS.roadEdge);
-          if (edge(x + 1, y)) g.rect(px + TILE_PX - 2, py, 2, TILE_PX).fill(COLORS.roadEdge);
-        } else if (t === Terrain.Forest) {
-          g.rect(px, py, TILE_PX, TILE_PX).fill(COLORS.forestFloor);
+          if (edge(x, y - 1)) g.rect(px, py, TILE_PX, 3).fill(COLORS.roadEdge);
+          if (edge(x, y + 1)) g.rect(px, py + TILE_PX - 3, TILE_PX, 3).fill(COLORS.roadEdge);
+          if (edge(x - 1, y)) g.rect(px, py, 3, TILE_PX).fill(COLORS.roadEdge);
+          if (edge(x + 1, y)) g.rect(px + TILE_PX - 3, py, 3, TILE_PX).fill(COLORS.roadEdge);
+          for (let k = 0; k < 4; k++) {
+            const bx = px + 3 + hash(x, y, 40 + k) * (TILE_PX - 6);
+            const by = py + 3 + hash(x, y, 50 + k) * (TILE_PX - 6);
+            (k % 2 ? pebblesLight : pebblesDark).push(bx, by, bx + 1.6, by + 0.4);
+          }
+        }
+        if (t === Terrain.Forest) {
           // A few trees per tile at stable pseudo-random spots, drawn after all floors so crowns overlap neighbours.
           const n = 2 + (i % 2);
           for (let k = 0; k < n; k++) {
@@ -471,12 +568,51 @@ export class Renderer {
         }
       }
     }
-    for (const [cx, cy, r] of trees) g.circle(cx + 1.5, cy + 2, r).fill({ color: 0x000000, alpha: 0.25 });
-    for (const [cx, cy, r, c] of trees) g.circle(cx, cy, r).fill(c);
+
+    // Wet, darker bank on grass and road where it meets water.
+    for (let y = 0; y < world.h; y++) {
+      for (let x = 0; x < world.w; x++) {
+        const t = world.terrain[y * world.w + x];
+        if (t === Terrain.Water || t === Terrain.Rock || t === Terrain.Bridge) continue;
+        const px = x * TILE_PX;
+        const py = y * TILE_PX;
+        const bank = { color: 0x14210f, alpha: 0.35 };
+        if (isWater(at(x, y - 1))) g.rect(px, py, TILE_PX, 4).fill(bank);
+        if (isWater(at(x, y + 1))) g.rect(px, py + TILE_PX - 4, TILE_PX, 4).fill(bank);
+        if (isWater(at(x - 1, y))) g.rect(px, py, 4, TILE_PX).fill(bank);
+        if (isWater(at(x + 1, y))) g.rect(px + TILE_PX - 4, py, 4, TILE_PX).fill(bank);
+      }
+    }
+
+    const strokeSegs = (pts: number[], width: number, color: number, alpha: number) => {
+      if (!pts.length) return;
+      for (let k = 0; k < pts.length; k += 4) g.moveTo(pts[k], pts[k + 1]).lineTo(pts[k + 2], pts[k + 3]);
+      g.stroke({ width, color, alpha });
+    };
+    strokeSegs(tuftsDark, 1.2, COLORS.tuftDark, 0.55);
+    strokeSegs(tuftsLight, 1.2, COLORS.tuftLight, 0.45);
+    strokeSegs(pebblesDark, 2, COLORS.roadDark, 0.7);
+    strokeSegs(pebblesLight, 2, 0xa18d68, 0.6);
+    for (const [sx, sy, c] of specks) g.circle(sx, sy, 1.2).fill({ color: c, alpha: 0.8 });
+    // Ripples: two joined strokes, so they read as a little wave.
+    if (ripples.length) {
+      for (let k = 0; k < ripples.length; k += 8) {
+        g.moveTo(ripples[k], ripples[k + 1]).lineTo(ripples[k + 2], ripples[k + 3]).lineTo(ripples[k + 4], ripples[k + 5]).lineTo(ripples[k + 6], ripples[k + 7]);
+      }
+      g.stroke({ width: 1, color: COLORS.waterEdge, alpha: 0.7 });
+    }
+    strokeSegs(foam, 2, COLORS.foam, 0.28);
+
+    for (const [cx, cy, r] of trees) g.circle(cx + 2, cy + 3, r).fill({ color: 0x000000, alpha: 0.28 });
+    for (const [cx, cy, r, c] of trees) {
+      g.circle(cx, cy, r).fill(shade(c, -0.15));
+      g.circle(cx - r * 0.2, cy - r * 0.25, r * 0.78).fill(c);
+      g.circle(cx - r * 0.35, cy - r * 0.4, r * 0.4).fill({ color: shade(c, 0.35), alpha: 0.55 });
+    }
     // Faint grid.
     for (let x = 0; x <= world.w; x++) g.moveTo(x * TILE_PX, 0).lineTo(x * TILE_PX, world.h * TILE_PX);
     for (let y = 0; y <= world.h; y++) g.moveTo(0, y * TILE_PX).lineTo(world.w * TILE_PX, y * TILE_PX);
-    g.stroke({ width: 1, color: COLORS.grid, alpha: 0.12 });
+    g.stroke({ width: 1, color: COLORS.grid, alpha: 0.07 });
   }
 
   private drawOre() {
@@ -509,8 +645,11 @@ export class Renderer {
         const i = y * world.w + x;
         const dots = this.oreDots[i] & 7;
         const gem = this.oreDots[i] & 8;
+        if (!dots) continue;
         const px = x * TILE_PX;
         const py = y * TILE_PX;
+        // Disturbed earth under the deposit, so ore sits in the ground instead of on it.
+        g.circle(px + TILE_PX / 2, py + TILE_PX / 2 + 1, 12 + dots).fill({ color: gem ? 0x1d1740 : 0x3a2a10, alpha: 0.32 });
         for (let k = 0; k < dots; k++) {
           // Stable pseudo-random placement per tile.
           const hx = ((i * 73 + k * 151) % 97) / 97;
@@ -519,9 +658,14 @@ export class Renderer {
           const ox = px + 6 + hx * 20;
           const oy = py + 6 + hy * 20;
           if (gem) {
-            g.poly([ox, oy - r * 1.3, ox + r, oy, ox, oy + r * 1.3, ox - r, oy]).fill(COLORS.gem).stroke({ width: 1, color: COLORS.gemDark });
+            g.poly([ox, oy - r * 1.4, ox + r, oy, ox, oy + r * 1.4, ox - r, oy]).fill(COLORS.gem).stroke({ width: 1, color: COLORS.gemDark });
+            // Facet: the lit upper-left half, and a glint.
+            g.poly([ox, oy - r * 1.4, ox - r, oy, ox, oy]).fill({ color: 0xffffff, alpha: 0.4 });
+            g.circle(ox - r * 0.3, oy - r * 0.5, 0.9).fill({ color: 0xffffff, alpha: 0.9 });
           } else {
+            g.circle(ox + 0.8, oy + 1, r).fill({ color: 0x000000, alpha: 0.25 });
             g.circle(ox, oy, r).fill(COLORS.ore).stroke({ width: 1, color: COLORS.oreDark });
+            g.circle(ox - r * 0.3, oy - r * 0.35, r * 0.4).fill({ color: 0xfff1b8, alpha: 0.8 });
           }
         }
       }

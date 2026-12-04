@@ -19,16 +19,38 @@ export const TEAM: TeamColors[] = [
   { main: 0x84cc16, dark: 0x365314, light: 0xbef264, css: '#84cc16' }, // lime
 ];
 
+/** Lighten (f > 0, towards white) or darken (f < 0, towards black) a colour. */
+export function shade(c: number, f: number): number {
+  const ch = (v: number) => Math.round(f < 0 ? v * (1 + f) : v + (255 - v) * f);
+  return (ch((c >> 16) & 255) << 16) | (ch((c >> 8) & 255) << 8) | ch(c & 255);
+}
+
+/** Blend two colours; t = 0 gives a, t = 1 gives b. */
+export function mix(a: number, b: number, t: number): number {
+  const ch = (sh: number) => Math.round(((a >> sh) & 255) * (1 - t) + ((b >> sh) & 255) * t);
+  return (ch(16) << 16) | (ch(8) << 8) | ch(0);
+}
+
 export const COLORS = {
   grass: [0x2f4a2c, 0x324e2e, 0x2c472a],
+  grassDark: 0x2a4527,
+  grassLight: 0x3d6137,
+  tuftDark: 0x1f3a1f,
+  tuftLight: 0x5f8a50,
   rock: 0x5b5d61,
   rockEdge: 0x3d3f43,
+  rockLight: 0x7c7f85,
   rockShadow: 0x1f2124,
   water: 0x1d3b5c,
+  waterDeep: 0x152e49,
+  waterShallow: 0x2b5f86,
   waterEdge: 0x2a5580,
+  foam: 0xbfe3f5,
   forestFloor: 0x223a20,
   canopy: [0x1d4d22, 0x2a5e2b, 0x163d1a],
   road: 0x6b5a3e,
+  roadLight: 0x85734f,
+  roadDark: 0x4a3e2a,
   roadEdge: 0x4f4230,
   bridge: 0x7a5a36,
   bridgePlank: 0x5a3f22,
