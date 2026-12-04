@@ -9,6 +9,7 @@ import { TILE, Terrain, type BuildingType, type Entity, type SimEvent, type Worl
 import { areAllies, buildingDef } from '../sim/world';
 import { Effects } from './effects';
 import { COLORS, TEAM, hpColor, mix, shade } from './palette';
+import { Tracks } from './tracks';
 import { drawBuilding, drawBuildingShadow, drawHarvester, drawJeep, drawRifleman, drawTank, drawUnitShadow } from './shapes';
 
 /** Tiles of solid fog drawn around the map, so its edge never shows a seam. */
@@ -70,6 +71,7 @@ export class Renderer {
   private oreChunks: Graphics[] = [];
   /** Dots last drawn per tile; a chunk is redrawn when any of its tiles changes. */
   private oreDots = new Uint8Array(0);
+  private trackMarks = new Graphics();
   private shadows = new Graphics();
   private groundFx = new Graphics();
   private buildings = new Graphics();
@@ -84,6 +86,7 @@ export class Renderer {
   private fogSprite: Sprite;
   private effects: Effect[] = [];
   private fx = new Effects();
+  private tracks = new Tracks();
   /** Tiles where the local player may currently place structures; rebuilt when the world ticks. */
   private buildMask = new Uint8Array(0);
   private buildMaskTick = -1;
@@ -103,7 +106,7 @@ export class Renderer {
     this.fogImage = this.fogCtx.createImageData(64, 64);
     this.fogTexture = Texture.from(this.fogCanvas, true);
     this.fogSprite = new Sprite(this.fogTexture);
-    this.root.addChild(this.terrain, this.ore, this.shadows, this.groundFx, this.buildings, this.units, this.effectsG, this.fogSprite, this.overlay);
+    this.root.addChild(this.terrain, this.ore, this.trackMarks, this.shadows, this.groundFx, this.buildings, this.units, this.effectsG, this.fogSprite, this.overlay);
     app.stage.addChild(this.root, this.screen);
   }
 
@@ -114,6 +117,7 @@ export class Renderer {
     this.remembered.clear();
     this.effects = [];
     this.fx.reset();
+    this.tracks.reset();
     this.oreVersion = -1;
     this.oreDots = new Uint8Array(0);
     this.fogTick = -1;
@@ -238,6 +242,8 @@ export class Renderer {
     }
 
     this.fx.update(performance.now());
+    this.tracks.update(performance.now());
+    this.tracks.draw(this.trackMarks.clear(), performance.now(), view);
 
     // Units, interpolated between the previous and current tick.
     const u = this.units.clear();
@@ -246,10 +252,12 @@ export class Renderer {
       if (e.kind !== 'unit') continue;
       const x = (e.px + (e.x - e.px) * alpha) * S;
       const y = (e.py + (e.y - e.py) * alpha) * S;
-      if (x < view.x0 || x > view.x1 || y < view.y0 || y > view.y1) continue;
       if (e.owner !== me && !visible[Math.floor(e.y / TILE) * world.w + Math.floor(e.x / TILE)]) continue;
-      const team = TEAM[e.owner];
       const facing = Math.atan2(e.fy, e.fx);
+      // Vehicles lay tracks wherever they are seen, even off screen, so a trail is there when the camera arrives.
+      if (e.type !== 'rifleman') this.tracks.step(e.id, e.type, x, y, facing, performance.now(), this.groundAt);
+      if (x < view.x0 || x > view.x1 || y < view.y0 || y > view.y1) continue;
+      const team = TEAM[e.owner];
       const aim = e.targetId ? Math.atan2(e.ay, e.ax) : facing;
       drawUnitShadow(sh, e.type, x, y, facing);
       if (e.type === 'rifleman') drawRifleman(u, x, y, aim, team);
@@ -307,6 +315,16 @@ export class Renderer {
     this.drawPlacement(state, camera);
     this.drawScreenOverlay(state);
   }
+
+  /** What a vehicle at this pixel position is driving on, as an index for Tracks; -1 where no marks are left. */
+  private groundAt = (px: number, py: number): number => {
+    const w = this.world;
+    const tx = Math.floor(px / TILE_PX);
+    const ty = Math.floor(py / TILE_PX);
+    if (tx < 0 || ty < 0 || tx >= w.w || ty >= w.h) return -1;
+    const t = w.terrain[ty * w.w + tx];
+    return t === Terrain.Grass ? 0 : t === Terrain.Road ? 1 : t === Terrain.Forest ? 2 : -1;
+  };
 
   private buildingVisible(e: Entity): boolean {
     const vis = this.visible;
