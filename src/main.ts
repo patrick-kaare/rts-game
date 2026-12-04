@@ -40,6 +40,11 @@ async function main() {
       DEFAULT_RULES,
     );
   } else lobby.open();
+  // The game layout stays hidden while the game loads, and through the lobby's fade-in (it is see-through
+  // until that ends), so the sidebar never shows on its own. Straight into a game: nothing to wait for.
+  const reveal = () => document.getElementById('app')!.classList.add('ready');
+  if (lobby.el.hidden) reveal();
+  else setTimeout(reveal, 400);
   if (import.meta.env.DEV) (window as unknown as { game: Game }).game = game;
 }
 

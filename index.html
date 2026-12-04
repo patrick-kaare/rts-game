@@ -4,6 +4,16 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Shape RTS</title>
+    <style>
+      /* Inline so it applies before any script or stylesheet loads: no flash of the game layout before the lobby is up. */
+      html,
+      body {
+        background: #0a0d12;
+      }
+      #app:not(.ready) {
+        visibility: hidden;
+      }
+    </style>
   </head>
   <body>
     <div id="app">
