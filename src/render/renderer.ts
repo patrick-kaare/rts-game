@@ -84,6 +84,9 @@ export class Renderer {
   private fogSprite: Sprite;
   private effects: Effect[] = [];
   private fx = new Effects();
+  /** Tiles where the local player may currently place structures; rebuilt when the world ticks. */
+  private buildMask = new Uint8Array(0);
+  private buildMaskTick = -1;
   private oreVersion = -1;
   private fogTick = -1;
   private remembered = new Map<number, RememberedBuilding>();
@@ -114,6 +117,7 @@ export class Renderer {
     this.oreVersion = -1;
     this.oreDots = new Uint8Array(0);
     this.fogTick = -1;
+    this.buildMaskTick = -1;
     // The fog extends FOG_MARGIN tiles past the map on every side. If it ended exactly
     // at the map edge, antialiasing (and fractional display scaling) would let a
     // sliver of terrain show through there, flickering as the fog updates.
@@ -273,6 +277,7 @@ export class Renderer {
       if (selected) {
         const weapon = buildingDef(e).weapon;
         if (weapon && e.build < 0) this.rangeCircle(o, e.x * S, e.y * S, weapon.range * S, TEAM[e.owner].light, isOffline(world, e));
+        if (e.owner === me && e.build < 0 && buildingDef(e).category === 'base') this.buildSquare(o, e, TEAM[e.owner].light);
         this.brackets(o, x, y, w, h);
       }
       if (e.build >= 0) {
@@ -364,6 +369,69 @@ export class Renderer {
     g.poly([x1, y1 - 12, x1 + 8, y1 - 9, x1, y1 - 6]).fill(COLORS.rally);
   }
 
+  /** Tiles beyond a finished building's edge where new structures may still go (mirrors canPlace). */
+  private buildReach(e: Entity): number {
+    return buildingDef(e).buildRadius + 1;
+  }
+
+  /** The square of ground a single building lets the player build on. */
+  private buildSquare(g: Graphics, e: Entity, color: number) {
+    const reach = this.buildReach(e);
+    const x0 = Math.max(0, e.tx - reach);
+    const y0 = Math.max(0, e.ty - reach);
+    const x1 = Math.min(this.world.w, e.tx + e.w + reach);
+    const y1 = Math.min(this.world.h, e.ty + e.h + reach);
+    g.rect(x0 * TILE_PX, y0 * TILE_PX, (x1 - x0) * TILE_PX, (y1 - y0) * TILE_PX)
+      .fill({ color, alpha: 0.05 })
+      .stroke({ width: 1.5, color, alpha: 0.45 });
+  }
+
+  /** Everywhere the player can place structures right now: the union of every finished allied building's reach. */
+  private updateBuildMask(player: number) {
+    const world = this.world;
+    if (this.buildMaskTick === world.tick && this.buildMask.length === world.w * world.h) return;
+    this.buildMaskTick = world.tick;
+    if (this.buildMask.length !== world.w * world.h) this.buildMask = new Uint8Array(world.w * world.h);
+    const mask = this.buildMask;
+    mask.fill(0);
+    for (const e of world.entities.values()) {
+      if (e.kind !== 'building' || e.build >= 0 || !areAllies(world, e.owner, player)) continue;
+      const reach = this.buildReach(e);
+      const x1 = Math.min(world.w, e.tx + e.w + reach);
+      const y1 = Math.min(world.h, e.ty + e.h + reach);
+      for (let y = Math.max(0, e.ty - reach); y < y1; y++) for (let x = Math.max(0, e.tx - reach); x < x1; x++) mask[y * world.w + x] = 1;
+    }
+  }
+
+  /** While placing: tint the ground that can be built on and outline the edge of the build area. */
+  private drawBuildArea(g: Graphics, player: number, camera: Camera) {
+    this.updateBuildMask(player);
+    const world = this.world;
+    const mask = this.buildMask;
+    const inMask = (x: number, y: number) => x >= 0 && y >= 0 && x < world.w && y < world.h && mask[y * world.w + x] === 1;
+    const edges: number[] = [];
+    // Only the tiles on screen; the mask itself spans the whole map, so edges stay right at the borders.
+    const x0 = Math.max(0, Math.floor(camera.x / TILE_PX));
+    const y0 = Math.max(0, Math.floor(camera.y / TILE_PX));
+    const x1 = Math.min(world.w, Math.ceil((camera.x + camera.viewW) / TILE_PX));
+    const y1 = Math.min(world.h, Math.ceil((camera.y + camera.viewH) / TILE_PX));
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        if (!mask[y * world.w + x]) continue;
+        const px = x * TILE_PX;
+        const py = y * TILE_PX;
+        // Ground that can't hold a building (water, cliffs, trees) stays untinted.
+        if (tileBuildable(world, x, y)) g.rect(px, py, TILE_PX, TILE_PX).fill({ color: COLORS.valid, alpha: 0.11 });
+        if (!inMask(x, y - 1)) edges.push(px, py, px + TILE_PX, py);
+        if (!inMask(x, y + 1)) edges.push(px, py + TILE_PX, px + TILE_PX, py + TILE_PX);
+        if (!inMask(x - 1, y)) edges.push(px, py, px, py + TILE_PX);
+        if (!inMask(x + 1, y)) edges.push(px + TILE_PX, py, px + TILE_PX, py + TILE_PX);
+      }
+    }
+    for (let k = 0; k < edges.length; k += 4) g.moveTo(edges[k], edges[k + 1]).lineTo(edges[k + 2], edges[k + 3]);
+    g.stroke({ width: 2, color: COLORS.valid, alpha: 0.7 });
+  }
+
   /** How far a defense can shoot: a soft disc with a dashed rim. Greyed out when the defense is offline. */
   private rangeCircle(g: Graphics, cx: number, cy: number, r: number, color: number, offline: boolean) {
     const c = offline ? 0x9aa1ab : color;
@@ -422,7 +490,9 @@ export class Renderer {
   }
 
   private drawPlacement(state: ClientState, camera: Camera) {
-    if (!state.placing || !state.mouse.inside) return;
+    if (!state.placing) return;
+    this.drawBuildArea(this.overlay, state.localPlayer, camera);
+    if (!state.mouse.inside) return;
     const def = BUILDINGS[state.placing];
     const { tx, ty } = placementOrigin(state, camera, def.w, def.h);
     if (state.wallStart) {
